@@ -130,27 +130,22 @@ class ChildScheduleDaysTest extends TestCase
     }
 
     /**
-     * The registration seeds a child's first week. It never overrules what a
-     * later week inherited — including a week somebody deliberately cleared.
+     * The registration beats the week before (QA, Dec 2026 — this used to be
+     * the other way round). A week cleared by hand stays cleared; the next
+     * week is built from the days on the record again.
      */
-    /**
-     * The week that came before beats the registration.
-     *
-     * The record seeds a child the source week says nothing about. For a child
-     * it does know, the source week wins — including a week somebody
-     * deliberately cleared, which is a decision and not the absence of one.
-     */
-    public function test_a_week_copied_forward_beats_the_registration(): void
+    public function test_the_registration_beats_a_week_copied_forward(): void
     {
         $child = $this->makeChild(['schedule_days' => [1, 2, 3, 4, 5]]);
 
         app(WeekSchedule::class)->open(self::MONDAY);
-        // Somebody clears this week by hand.
-        ScheduleSlot::where('week_start', self::MONDAY)->update(['is_scheduled' => false]);
+        // Somebody clears this week by hand on the register.
+        ScheduleSlot::where('week_start', self::MONDAY)->update(['is_scheduled' => false, 'overridden' => true]);
 
         app(WeekSchedule::class)->open('2026-09-21');
 
-        $this->assertSame([], $this->ticked($child, '2026-09-21'));
+        $this->assertSame([], $this->ticked($child, self::MONDAY));
+        $this->assertSame(['2026-09-21', '2026-09-22', '2026-09-23', '2026-09-24', '2026-09-25'], $this->ticked($child, '2026-09-21'));
     }
 
     public function test_a_child_enrolled_after_the_week_was_opened_gets_their_days(): void

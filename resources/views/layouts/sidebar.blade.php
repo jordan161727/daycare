@@ -35,7 +35,7 @@
              Dark mode inverts it to a white mark. The lettering is outlined in
              near-black, and on the deep purple "Day Care Center" all but
              disappears otherwise. --}}
-        <a x-show="!collapsed" href="{{ route('dashboard') }}" class="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5" aria-label="{{ $companyName }} — dashboard">
+        <a x-show="!collapsed" href="{{ route(auth()->user()->homeRoute()) }}" class="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5" aria-label="{{ $companyName }} — dashboard">
             <img src="{{ asset('images/littleangels-logo.png') }}"
                  alt="{{ $companyName }}"
                  width="531" height="228"
@@ -76,19 +76,76 @@
         {{-- Tighter headings and links (the client, 29 Oct 2026: too much spacing). --}}
         @php($section = fn (string $label) => '<p x-show="!collapsed" class="px-3 pb-0 pt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">'.$label.'</p>')
         @php($icon = fn (string $d) => '<svg class="h-[18px] w-[18px] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="'.$d.'"/></svg>')
+        {{-- Chores still to do today, as the redesign mock shows it (17 Dec 2026). --}}
+        @php($choresLeft = \App\Models\Chore::leftToday())
+        @php($choresBadge = $choresLeft > 0 ? '<span x-show="!collapsed" class="ml-auto text-[11px] font-semibold text-slate-500 dark:text-slate-400" data-chores-left>'.$choresLeft.' left</span>' : '')
         @php($link = fn (string $route, string $active, string $label, string $d, string $badge = '') => '<a href="'.route($route).'" class="nav-link '.(request()->routeIs(...explode('|', $active)) ? 'nav-link-active' : '').'">'.$icon($d).'<span x-show="!collapsed">'.$label.'</span>'.$badge.'</a>')
 
         {{-- A teacher's menu is five links (Jordan, 31 Oct 2026): Dashboard,
              Teacher Attendance, Children, Schedule and Messages. The rest are
              off their menu only; each page keeps its own role check. --}}
         @php($isTeacher = auth()->user()->role === 'teacher')
+        {{-- The Kitchen and Chores roles (Dec 2026, App\Services\StaffRoles)
+             open only their own pages (RequireWorkspace), so the menu is just
+             those; every other link would be a 403. It follows the role picked
+             today, not the account: a teacher working Chores sees this menu. --}}
+        @php($workspace = \App\Services\StaffRoles::current(auth()->user()))
+        {{-- Permissions (Dec 2026, App\Services\Permissions): a link whose
+             permission was taken from this person is hidden, and pages given
+             to them beyond their role appear under "Also". Director has
+             everything, so the office menu is unchanged. --}}
+        @php($can = fn (string $p) => \App\Services\Permissions::has(auth()->user(), $p, $workspace))
+        @php($extras = $workspace === 'director' ? [] : array_filter([
+            'kitchen.use' => ['kitchen.index', 'kitchen.*', 'Kitchen', 'M7 3v7m-2.5-7v4.5a2.5 2.5 0 005 0V3M7 10v11M17 21V3c-2 0-3.5 2.5-3.5 6s1.5 4.5 3.5 4.5'],
+            'chores.do' => ['chores.index', 'chores.*', 'Chores', 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4'],
+            'checkin.use' => ['check-in.index', 'check-in.*', 'Teacher Attendance', 'M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z'],
+            'children.view' => ['children.index', 'children.index', 'Children', 'M17 20h5v-2a4 4 0 00-4-4h-1m-4 6H2v-2a4 4 0 014-4h3a4 4 0 014 4v2zm-5-6a4 4 0 100-8 4 4 0 000 8z'],
+            'schedule.view' => ['staff-schedule.index', 'staff-schedule.index', 'Schedule', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'],
+            'children.enroll' => ['children.create', 'children.create|children.import.*|children.document-import.*', 'Enroll a child', 'M12 4v16m8-8H4'],
+            'staff.view' => ['staff.index', 'staff.index|staff.show', 'Staff', 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z'],
+            'timesheets.approve' => ['staff.timesheets', 'staff.timesheets|timesheets.*', 'Staff attendance', 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z'],
+            'leave.approve' => ['leave.requests', 'leave.requests|leave.balances', 'Leave requests', 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2'],
+            'calendar.edit' => ['calendar.index', 'calendar.*', 'Calendar', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'],
+            'parent-app.invite' => ['parent-app.index', 'parent-app.*', 'Family app', 'M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z'],
+        ], fn ($l, $p) => $can($p) && ! in_array($p, match ($workspace) {
+            // Already on that workspace's own menu.
+            'kitchen' => ['kitchen.use', 'messages.send'],
+            'chores' => ['chores.do', 'checkin.use', 'schedule.view', 'messages.send'],
+            default => ['checkin.use', 'children.view', 'schedule.view', 'messages.send'],
+        }, true) && ($workspace !== 'teacher' || ! in_array($p, ['kitchen.use', 'chores.do'], true)), ARRAY_FILTER_USE_BOTH))
+        @if(in_array($workspace, ['kitchen', 'chores'], true))
+            @php($unread = \App\Models\MessageThread::unreadFor(auth()->user()))
+            @php($messagesBadge = $unread > 0 ? '<span x-show="!collapsed" class="ml-auto rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">'.$unread.'</span>' : '')
+            @if($workspace === 'kitchen')
+                @if($can('kitchen.use')){!! $link('kitchen.index', 'kitchen.*', 'Kitchen', 'M7 3v7m-2.5-7v4.5a2.5 2.5 0 005 0V3M7 10v11M17 21V3c-2 0-3.5 2.5-3.5 6s1.5 4.5 3.5 4.5') !!}@endif
+            @else
+                @if($can('chores.do')){!! $link('chores.index', 'chores.*', 'Chores', 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4', $choresBadge) !!}@endif
+                @if($can('checkin.use')){!! $link('check-in.index', 'check-in.*', 'Teacher Attendance', 'M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z') !!}@endif
+                @if($can('schedule.view')){!! $link('staff-schedule.index', 'staff-schedule.index', 'Schedule', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z') !!}@endif
+            @endif
+            @if($can('messages.send')){!! $link('messages.index', 'messages.*', 'Messages', 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z', $messagesBadge) !!}@endif
+            @if($extras !== [])
+                {!! $section('Also') !!}
+                @foreach($extras as [$r, $a, $l, $d]){!! $link($r, $a, $l, $d) !!}@endforeach
+            @endif
+            {!! $section('Me') !!}
+            {!! $link('staff-schedule.mine', 'staff-schedule.mine', 'My Schedule', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z') !!}
+            @if(config('daycare.timesheet.clock.enabled'))
+                {!! $link('clock.index', 'clock.*', 'Time Clock', 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z') !!}
+            @endif
+            {!! $link('leave.index', 'leave.index', 'My Leave', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z') !!}
+        @else
         {!! $link('dashboard', 'dashboard', 'Dashboard', 'M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z') !!}
         @unless($isTeacher)
             {!! $link('floor-plan.index', 'floor-plan.*', 'Floor plan', 'M4 5a1 1 0 011-1h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm0 7h16M12 4v16', $new) !!}
             {!! $link('attendance.index', 'attendance.*', 'Director Attendance', 'M9 12l2 2 4-4m5-2a9 9 0 11-18 0 9 9 0 0118 0z') !!}
         @endunless
+        @if($can('checkin.use'))
         {!! $link('check-in.index', 'check-in.*', 'Teacher Attendance', 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z') !!}
+        @endif
+        @if($can('children.view'))
         {!! $link('children.index', 'children.index', 'Children', 'M17 20h5v-2a4 4 0 00-4-4h-1m-4 6H2v-2a4 4 0 014-4h3a4 4 0 014 4v2zm-5-6a4 4 0 100-8 4 4 0 000 8z') !!}
+        @endif
 
         {!! $section('Staff') !!}
         @if($isAdmin)
@@ -98,8 +155,17 @@
                  the office never uses from a desk. --}}
             {!! $link('staff.index', 'staff.index|staff.show|teachers.*', 'Staff', 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z', $new) !!}
             {!! $link('staff.timesheets', 'staff.timesheets', 'Staff attendance', 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z', $new) !!}
+            {{-- Where the office writes the chores list (11 Dec 2026).
+                 Parked (Jordan, 22 Dec 2026): off the office menu. The page
+                 stays live at /chores and on the Chores workspace's menu;
+                 flip the @if to bring the link back. --}}
+            @if(false)
+            {!! $link('chores.index', 'chores.*', 'Chores', 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4', $choresBadge) !!}
+            @endif
         @endif
+        @if($can('schedule.view'))
         {!! $link('staff-schedule.index', 'staff-schedule.index', 'Schedule', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z', $new) !!}
+        @endif
         {{-- Parked (Jordan, 26 Oct 2026): the menu shows the mock-up's links
              only. The pages stay live at their addresses; flip the @if to
              bring a link back. --}}
@@ -117,11 +183,32 @@
 
         {!! $section('Families') !!}
         @php($unread = \App\Models\MessageThread::unreadFor(auth()->user()))
+        @if($can('messages.send'))
         {!! $link('messages.index', 'messages.*', 'Messages', 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z', $unread > 0 ? '<span x-show="!collapsed" class="ml-auto rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white" data-unread>'.$unread.'</span>' : '') !!}
+        @endif
+        {{-- The centre's calendar (Jordan, 9 Dec 2026): holidays, closed days,
+             early closes and events, beside Messages. Office only in the menu:
+             a teacher's menu stays the five links (31 Oct 2026); a teacher can
+             still open /calendar, read-only. --}}
+        @if($isAdmin)
+        {!! $link('calendar.index', 'calendar.*', 'Calendar', 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z') !!}
+        @endif
+        {{-- The Family app page (24 Nov 2026; "Parent app" until 25 Nov),
+             director only. The amber badge is how many children need a fix
+             the office can make before their grown-up can be invited. --}}
+        @if($isAdmin)
+            @php($needsFix = app(\App\Services\ParentAppRoster::class)->needsFix())
+            {!! $link('parent-app.index', 'parent-app.*', 'Family app', 'M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z', $needsFix > 0 ? '<span x-show="!collapsed" class="ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style="background: #b45309;" data-needs-fix title="Need a fix before we can invite">'.$needsFix.'</span>' : '') !!}
+        @endif
         {{-- Parked (Jordan, 26 Oct 2026) — see above. --}}
         @if(false)
         {{-- The comments log: every note of a day across every child. --}}
         {!! $link('comments.index', 'comments.*', 'Comments', 'M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z') !!}
+        @endif
+
+        @if($extras !== [])
+            {!! $section('Also') !!}
+            @foreach($extras as [$r, $a, $l, $d]){!! $link($r, $a, $l, $d) !!}@endforeach
         @endif
 
         @can('see-dss')
@@ -149,6 +236,7 @@
             {!! $link('payroll.index', 'payroll.*', 'Payroll', 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z') !!}
             {!! $link('children.import.form', 'children.import.*', 'Import Children', 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12') !!}
             @endif
+        @endif
         @endif
     </nav>
 
@@ -179,10 +267,10 @@
                 <x-user-avatar :user="auth()->user()" size="h-8 w-8" text="text-xs" />
                 <span x-show="!collapsed" class="min-w-0">
                     <span class="block truncate text-[13px] font-semibold leading-tight">{{ auth()->user()->name }}</span>
-                    <span class="block text-[11px] leading-tight text-slate-600 dark:text-slate-400">{{ auth()->user()->isAdmin() ? 'Admin' : ucfirst(auth()->user()->role) }}</span>
+                    <span class="block text-[11px] leading-tight text-slate-600 dark:text-slate-400">@php($footerRole = \App\Services\StaffRoles::current(auth()->user())){{ $footerRole === 'director' ? 'Admin' : \App\Services\StaffRoles::label($footerRole) }}</span>
                 </span>
             </a>
-            <form method="POST" action="{{ route('logout') }}" class="shrink-0">
+            <form method="POST" action="{{ route('logout') }}" class="shrink-0" data-leave-ask>{{-- asks first on a page with unsaved changes (leave-guard.js) --}}
                 @csrf
                 <button class="grid h-8 w-8 place-items-center rounded-lg text-slate-700 transition hover:bg-white/70 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white" title="Log out" aria-label="Log out">
                     <svg class="h-[18px] w-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m4 8H5a2 2 0 01-2-2V6a2 2 0 012-2h6"/></svg>

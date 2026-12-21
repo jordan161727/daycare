@@ -65,7 +65,10 @@
                                             'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300' => $event->outcome === \App\Models\LoginEvent::SUCCESS,
                                             'bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300' => $event->outcome === \App\Models\LoginEvent::KIOSK,
                                             'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300' => in_array($event->outcome, [\App\Models\LoginEvent::LOGOUT, \App\Models\LoginEvent::TEMP_PASSWORD, \App\Models\LoginEvent::PASSWORD_RESET, \App\Models\LoginEvent::PASSWORD_SET], true),
-                                        ])>{{ $event->label() }}</span>
+                                            'bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300' => in_array($event->outcome, \App\Models\LoginEvent::ACCESS_CHANGES, true),
+                                        ]) @if(in_array($event->outcome, \App\Models\LoginEvent::ACCESS_CHANGES, true)) data-access-change="{{ $event->outcome }}" @endif>{{ $event->label() }}</span>
+                                        {{-- From what to what (B-34 follow-up). --}}
+                                        @if($event->detail)<span class="ml-1 text-xs text-slate-500 dark:text-slate-400">{{ $event->detail }}</span>@endif
                                     </td>
                                     <td class="px-3 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{{ $event->ip_address ?: '—' }}</td>
                                 </tr>

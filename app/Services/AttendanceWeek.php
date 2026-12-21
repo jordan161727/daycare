@@ -461,7 +461,7 @@ class AttendanceWeek
             return;
         }
 
-        ScheduleSlot::where('child_id', $child->id)->whereDate('slot_date', $date)->where('session', $session)->update(['is_scheduled' => $on]);
+        ScheduleSlot::where('child_id', $child->id)->whereDate('slot_date', $date)->where('session', $session)->update(['is_scheduled' => $on, 'overridden' => true]);
     }
 
     /**

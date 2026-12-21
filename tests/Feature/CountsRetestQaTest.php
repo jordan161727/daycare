@@ -204,10 +204,15 @@ class CountsRetestQaTest extends TestCase
             ->assertSessionHas('duplicate_of', $jace->id);
         $this->assertSame('Jake', $other->fresh()->first_name);
 
-        // Save anyway: saved.
+        // "Save anyway" no longer gets past (16 Dec 2026): two children never share a name.
         $this->actingAs($this->admin)->put(route('children.update', $other), $form(['first_name' => 'Jace', 'confirm_duplicate' => '1']))
-            ->assertSessionHasNoErrors();
-        $this->assertSame('Jace', $other->fresh()->first_name);
+            ->assertSessionHasErrors('duplicate');
+        $this->assertSame('Jake', $other->fresh()->first_name);
+
+        // A pair already on file from before (the real Jace Millers): renamed
+        // directly, as old data is. An edit that leaves the name alone is
+        // still not warned on every save, and a record never matches itself.
+        $other->forceFill(['first_name' => 'Jace'])->save();
 
         // Now both are Jace Miller: an edit that leaves the name and birthday
         // alone is not warned on every save, and a record never matches itself.

@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Kiosk')
 @section('content')
+<x-old-browser-banner />
 {{-- The sidebar's Kiosk (Jordan, 4 Nov 2026): the room tablet as a page of
      the app, with the sidebar beside it like every other page, rather than a
      tab of its own. The tablet is the real /room page, framed — the same one

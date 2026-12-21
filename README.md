@@ -7,6 +7,74 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Email on your machine (Mailpit)
+
+On a development machine, AngelNest never sends real email. The local database is often a copy of production, so a test reset could otherwise land in a real staff member's inbox. Instead, [Mailpit](https://mailpit.axllent.org) catches every email and shows it in a web inbox.
+
+**Start Mailpit**
+
+- **Laragon:** Menu → Mail → Mailpit (if it isn't already running), or run `C:\laragon\bin\mailpit\<version>\mailpit.exe`.
+- **Anywhere else:** install it from mailpit.axllent.org and run `mailpit`.
+
+It listens for mail on `127.0.0.1:1025` and shows the inbox at **http://127.0.0.1:8025**.
+
+**Point AngelNest at it** in `.env`, then run `php artisan config:clear`:
+
+```
+MAIL_MAILER=smtp
+MAIL_HOST=127.0.0.1
+MAIL_PORT=1025
+MAIL_SCHEME=smtp
+MAIL_USERNAME=null
+MAIL_PASSWORD=null
+MAIL_SENDER=smtp
+```
+
+If you can't run Mailpit, set `MAIL_MAILER=log` (and `MAIL_SENDER=smtp`). Each email is then written to `storage/logs/laravel.log`, and you copy the link out of the log.
+
+**Try Forgot password?**
+
+1. Open http://127.0.0.1:8000/login → **Forgot password?**, type a test account's address (for example `teacher.test@angelnest.test`), and press **Email me a link**.
+2. Open http://127.0.0.1:8025. The email "Reset your AngelNest password", from *Little Angels Day Care Center (AngelNest)*, is at the top. Press **Choose a new password**.
+3. After saving, a second email arrives: "Your AngelNest password was changed".
+
+The link is built on `APP_URL`, so keep `APP_URL=http://127.0.0.1:8000` locally. A link works once, for `PASSWORD_RESET_EXPIRE_MINUTES` (60 by default). Asking again replaces it.
+
+On production, the real mailbox goes in the same `MAIL_*` values; nothing about the mail server is hard-coded.
+
+## Automated QA tests
+
+Scenario tests from the QA list, named after their IDs (`test_M01_…`, `test_SC05_…`). None of them can message anyone: texts, app pushes and emails are caught in memory (`tests/Concerns/FakesOutbound.php`), and test children, families and staff come from the factories in `database/factories`.
+
+**Feature tests** (`tests/Feature/QA`, in-memory database, about 10 seconds):
+
+```
+php artisan test --filter=QA
+```
+
+**Browser tests** (`tests/Browser/QA`, Laravel Dusk with Chrome):
+
+```
+php artisan dusk tests/Browser/QA
+```
+
+- They start their own copy of the app on `127.0.0.1:8124` against a throwaway SQLite file, `storage/dusk/dusk.sqlite`, and stop it afterwards. They refuse to run against any other database, and they never touch `.env` (there is deliberately no `.env.dusk`). Settings are in `phpunit.dusk.xml`.
+- Keep port 8124 free. If `public/hot` exists, `npm run dev` must be running; otherwise delete `public/hot`.
+- ChromeDriver has to match Chrome. After Chrome updates, run `php artisan dusk:chrome-driver --detect`.
+- Failure screenshots go to `tests/Browser/screenshots`. The attendance PDF from DA-07 is saved to `tests/Browser/output/DA-07-attendance-week.pdf`.
+- Phone and iPad tests use Chrome's device emulation. They catch layout and touch problems, but Chrome isn't Safari, so check real iPhones and iPads too.
+
+### Browser tests on Safari
+
+Safari can only be driven on a Mac:
+
+1. In Safari, open Settings → Advanced and tick "Show features for web developers". Then choose Develop → Allow Remote Automation.
+2. In Terminal, run `safaridriver --enable` once and type the Mac password.
+3. Start the driver: `safaridriver -p 9515`.
+4. Run the browser tests with `DUSK_DRIVER_URL=http://localhost:9515`. The tests then need a `driver()` that asks for Safari (`DesiredCapabilities::safari()`) instead of Chrome. That switch isn't written yet, because there is no Mac to try it on.
+
+Safari ignores the Chrome-only parts: device emulation, the offline switch in SY-05 and the PDF in DA-07. On Safari, run the core flows (sign in, attendance sign in/out, add child, kiosk PIN, DSS edit) and check the layout by eye.
+
 ## Email (Mailtrap)
 
 AngelNest sends the "temporary password" email (staff profile → **Send a new temporary password**) through the Mailtrap HTTP API. The code is in `app/Services/Mail/`, and the wording is in `resources/mail/temp-password-email.html` and `.txt`. The new-teacher welcome email still goes over the SMTP settings (`MAIL_MAILER` and the related settings).

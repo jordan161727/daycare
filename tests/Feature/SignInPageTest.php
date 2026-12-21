@@ -117,7 +117,7 @@ class SignInPageTest extends TestCase
     {
         $response = $this->get(route('login'))->assertOk();
 
-        $response->assertSee('Daycare Attendance');
+        $response->assertSee('AngelNest'); // the app's one name (QA, 15 Dec 2026)
         $response->assertSee('Little arrivals. Big peace of mind.');
         $response->assertSee('Every hello, remembered.');
 

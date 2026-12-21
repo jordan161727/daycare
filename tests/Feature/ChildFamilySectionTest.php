@@ -8,9 +8,10 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * The Family & pick-up section on the child record, as Jordan's brief of
- * 6 Nov 2026 lays it out: the add panel as two cards under one relationship
- * picker, the table in its own scrolling box, three summary tiles below.
+ * The Pick-up & emergency contacts card on the child record (December 2026
+ * redesign; the add panel is still Jordan's brief of 6 Nov 2026): two ways
+ * in under one relationship picker, the table in its own scrolling box, and
+ * the cleared-to-collect line below. Address and custody are on Household.
  * Layout only — PeopleStepTest covers what the buttons do.
  */
 class ChildFamilySectionTest extends TestCase
@@ -21,8 +22,7 @@ class ChildFamilySectionTest extends TestCase
     {
         $html = $this->page(Child::create(['lan' => '10001', 'status' => 'Active', 'first_name' => 'Mia', 'last_name' => 'Testwell']));
 
-        $this->assertStringContainsString('<h2>Family &amp; pick-up</h2>', $html);
-        $this->assertStringContainsString('One list — tick what each person may do', $html);
+        $this->assertStringContainsString('<h2>Pick-up &amp; emergency contacts</h2>', $html);
         $this->assertStringContainsString('>+ Add person</button>', $html);
 
         // The child's own name, wherever the brief says "Mia".
@@ -42,12 +42,13 @@ class ChildFamilySectionTest extends TestCase
         $html = $this->page(Child::create(['lan' => '10001', 'status' => 'Active', 'first_name' => 'Mia', 'last_name' => 'Testwell']));
 
         $this->assertStringContainsString('<b>Nobody is on Mia\'s record yet</b>', $html);
-        $this->assertStringContainsString('Add a parent or guardian above, then tick what each person may do.', $html);
-        $this->assertStringContainsString('class="fam-table"', $html);
+        $this->assertStringContainsString('Add a parent or guardian, then tick what each person may do.', $html);
+        $this->assertStringContainsString('data-people-table', $html);
 
         $this->assertStringContainsString('Nobody cleared yet', $html);
-        $this->assertMatchesRegularExpression('/Home address<\/span>\s*<span class="fam-muted">Not added<\/span>/', $html);
-        $this->assertMatchesRegularExpression('/Custody<\/span>\s*<span class="fam-muted">No arrangement on file<\/span>/', $html);
+        // Address and custody now sit on the Household card, each with its own "+ Add".
+        $this->assertStringContainsString('<span class="k">Home address</span><button type="button" class="cr-add" @click="openCard(\'household\', \'address\')">+ Add</button>', $html);
+        $this->assertStringContainsString('<span class="k">Custody arrangements</span><button type="button" class="cr-add" @click="openCard(\'household\', \'custody_note\')">+ Add</button>', $html);
     }
 
     public function test_the_tiles_show_the_address_and_custody_when_there_are_some(): void
@@ -56,7 +57,7 @@ class ChildFamilySectionTest extends TestCase
             'address' => '8 Northbrook Ct', 'city' => 'Lancaster', 'zip' => '14086', 'parents_status' => 'Joint custody']));
 
         $this->assertStringContainsString('8 Northbrook Ct, Lancaster, 14086', $html);
-        $this->assertMatchesRegularExpression('/Custody<\/span>\s*<span>Joint custody<\/span>/', $html);
+        $this->assertStringContainsString('<span class="k">Parents\' status</span><span class="v">Joint custody</span>', $html);
     }
 
     private function page(Child $child): string

@@ -54,7 +54,9 @@ class ChildrenSortTest extends TestCase
     {
         $html = $this->actingAs($this->admin)->get(route('children.index'))->assertOk()->getContent();
 
-        foreach (['lan', 'last_name', 'classroom', 'dob', 'age', 'schedule', 'alerts', 'status'] as $column) {
+        // No dob link: age and date of birth share one column now, sorted by
+        // age. ?sort=dob still answers (test above) for links already out there.
+        foreach (['lan', 'last_name', 'classroom', 'age', 'schedule', 'alerts', 'status'] as $column) {
             $this->assertStringContainsString('sort='.$column, $html, "no link sorts by $column");
         }
 

@@ -18,9 +18,12 @@ class AppServiceProvider extends ServiceProvider
     {
         // Built on first use, so a missing token fails the email that needed
         // it (with MailConfigError) rather than every page of the site.
+        // MAIL_SENDER=smtp sends through the MAIL_* account instead of Mailtrap.
         $this->app->bind(
             \App\Services\Mail\Mailer::class,
-            fn () => new \App\Services\Mail\MailtrapMailer(config('services.mailtrap')),
+            fn () => config('services.mail_sender') === 'smtp'
+                ? new \App\Services\Mail\SmtpMailer
+                : new \App\Services\Mail\MailtrapMailer(config('services.mailtrap')),
         );
     }
 
@@ -39,12 +42,22 @@ class AppServiceProvider extends ServiceProvider
         ]);
         // Checking a code: each code already dies after five wrong tries.
         RateLimiter::for('parent-login-verify', fn (Request $request) => Limit::perMinute(20)->by('verify-ip:'.$request->ip()));
-        // A password has no five-tries limit of its own: hold each address and each username.
+        // A password has no five-tries limit of its own: hold each address and each parent —
+        // by who the login names, so writing the number another way is no fresh allowance.
         RateLimiter::for('parent-login-password', fn (Request $request) => [
             Limit::perMinute(10)->by('password-ip:'.$request->ip()),
-            Limit::perHour(20)->by('password-login:'.mb_strtolower(trim((string) $request->input('login')))),
+            Limit::perHour(20)->by('password-login:'.app(\App\Services\ParentPortal::class)->loginThrottleKey((string) $request->input('login'))),
         ]);
-        RateLimiter::for('parent-api', fn (Request $request) => Limit::perMinute(120)->by('parent:'.($request->user()?->id ?? $request->ip())));
+        // Typing an invite code at /join (25 Nov 2026): five tries a minute an
+        // address, answered on the form rather than with a bare 429 page.
+        RateLimiter::for('join', fn (Request $request) => Limit::perMinute(5)->by('join-ip:'.$request->ip())
+            ->response(fn () => redirect()->back()->withInput($request->only('code'))->with('join_error', 'throttled')));
+        RateLimiter::for('join-complete', fn (Request $request) => Limit::perMinute(10)->by('join-done-ip:'.$request->ip())
+            ->response(fn () => redirect()->back()->withErrors(['password' => 'Too many tries — wait a minute and try again.'])));
+        // The same, from the app (26 Nov 2026): a plain 429, which the app words itself.
+        RateLimiter::for('parent-join', fn (Request $request) => Limit::perMinute(5)->by('join-ip:'.$request->ip()));
+        RateLimiter::for('parent-join-complete', fn (Request $request) => Limit::perMinute(10)->by('join-done-ip:'.$request->ip()));
+        RateLimiter::for('parent-api',fn (Request $request) => Limit::perMinute(120)->by('parent:'.($request->user()?->id ?? $request->ip())));
 
         // Who sees the DSS page (Phase 8.1, "Only you"): the users named in
         // DAYCARE_DSS_USERS, or any director when nobody is named — the
@@ -90,6 +103,22 @@ class AppServiceProvider extends ServiceProvider
          */
         View::composer('*', function ($view) {
             $view->with('companyName', Setting::get('company.name', config('daycare.company.name')));
+            // The app's own name (QA, 15 Dec 2026: it was Daycare Attendance on
+            // sign-in, Daycare Management on the password pages and the
+            // dashboard, AngelNest in the menu). One value, PARENT_APP_NAME —
+            // the name families already know from the parent app — in every
+            // <title> and every place the app names itself.
+            $view->with('appName', config('daycare.parent_app.name', 'AngelNest'));
+        });
+        // The bell in the top bar (Dec 2026): parents' messages, the
+        // calendar and children's birthdays (App\Services\StaffNotices).
+        View::composer('layouts.navbar', function ($view) {
+            $view->with('bell', \App\Http\Controllers\NotificationController::forBell(auth()->user()));
+        });
+        // Every parent's message rings it, by text or from the app. A notice
+        // that fails never stops the message itself from being saved.
+        \App\Models\Message::created(function (\App\Models\Message $message) {
+            rescue(fn () => app(\App\Services\StaffNotices::class)->parentMessage($message), null, true);
         });
         /*
          * The signed-out screens — the door kiosk and the staff time clock —

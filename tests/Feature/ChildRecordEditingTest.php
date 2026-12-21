@@ -167,7 +167,7 @@ class ChildRecordEditingTest extends TestCase
 
         // The roster is already filtered to what this reader may see, so every
         // row on it is one they may also keep up to date: the row opens the
-        // record (Phase 2), and the record carries "Edit details".
+        // record (Phase 2), whose cards each edit in place, with the full form one menu away.
         $this->actingAs($this->teacher)
             ->get(route('children.index'))
             ->assertOk()
@@ -176,7 +176,8 @@ class ChildRecordEditingTest extends TestCase
         $this->actingAs($this->teacher)
             ->get(route('children.show', $child))
             ->assertOk()
-            ->assertSee('Edit details')
+            ->assertSee('data-card-form="child"', false)
+            ->assertSee('Full enrollment form')
             ->assertSee(route('children.edit', $child), escape: false);
     }
 

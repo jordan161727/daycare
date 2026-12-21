@@ -126,7 +126,7 @@
                                     @if($r['group'])<span style="display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: {{ $r['color'] }}; margin-right: 6px;"></span><b>{{ $r['name'] }}</b> <span style="font-weight: 500;" class="muted">· {{ $r['count'] }}</span>
                                     @else<span style="font-weight: 600;">{{ $r['name'] }}</span>@endif
                                 </td>
-                                @foreach($r['cells'] as $c)<td class="cc {{ $c['cls'] === 'closed' ? 'closedc' : $c['cls'] }}"><span>{{ $c['a'] }}</span><span>{{ $c['b'] }}</span></td>@endforeach
+                                @foreach($r['cells'] as $c)<td class="cc {{ $c['cls'] === 'closed' ? 'closedc' : $c['cls'] }}" @if(! empty($c['t'])) title="{{ $c['t'] }}" data-visits="{{ $c['t'] }}" @endif><span>{{ $c['a'] }}</span><span>{{ $c['b'] }}</span></td>@endforeach
                                 <td class="tt">{{ $r['p'] }}</td><td class="tt" style="color: {{ $r['aCol'] ?? '' }};">{{ $r['ab'] }}</td><td class="tt">{{ $r['h'] }}</td>
                             </tr>
                         @endforeach

@@ -14,7 +14,7 @@
         style="{{ $place }} {{ $xs ?? '' }}" @click="pick(@js($r['room']))" :aria-pressed="room && room.room === @js($r['room']) ? 'true' : 'false'"
         data-room="{{ $r['room'] }}" data-room-tone="{{ $r['tone'] }}">
     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; width: 100%;">
-        <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0;"><span style="font-size: 16px; font-weight: 700;">{{ $r['room'] }}</span><span class="muted" style="font-size: 12px;">{{ $r['ages'] }}@if($r['sharedWith'] ?? null) · shares with {{ implode(', ', $r['sharedWith']) }}@endif · 1:{{ $r['ratio'] }}</span></div>
+        <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0;"><span style="font-size: 16px; font-weight: 700;">{{ $r['room'] }}</span><span class="muted" style="font-size: 12px;">{{ $r['ages'] }}@if($r['sharedWith'] ?? null) · shares with {{ implode(', ', $r['sharedWith']) }}@endif · 1:{{ $r['ratio'] }}@if($r['ratioWarning'] ?? null) <b style="color: #8a5a00;" title="{{ $r['ratioWarning'] }}" data-ratio-warning="{{ $r['room'] }}">⚠ looser than NY</b>@endif</span></div>
         <span class="pill {{ $pill }}">{{ $r['status'] }}</span>
     </div>
     <div style="display: flex; align-items: baseline; gap: 6px;"><span style="font-size: 26px; font-weight: 700;">{{ $r['in'] }}</span>@if(! ($r['space'] ?? null))<span class="muted" style="font-size: 13px;">in · cap {{ $r['capacity'] }}</span>@endif

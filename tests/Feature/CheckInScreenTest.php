@@ -981,7 +981,7 @@ class CheckInScreenTest extends TestCase
         $html = $this->actingAs($this->admin)->get(route('check-in.index'))->assertOk()->getContent();
 
         $this->assertStringContainsString('awaited', $html);
-        $this->assertMatchesRegularExpression('/<b>1<\/b> awaited/', $html);
+        $this->assertMatchesRegularExpression('/<b[^>]*>1<\/b> awaited/', $html);
 
         // Once they are in, they are no longer awaited.
         DoorAttendance::create([
@@ -993,7 +993,7 @@ class CheckInScreenTest extends TestCase
 
         $html = $this->actingAs($this->admin)->get(route('check-in.index'))->assertOk()->getContent();
 
-        $this->assertMatchesRegularExpression('/<b>0<\/b> awaited/', $html);
+        $this->assertMatchesRegularExpression('/<b[^>]*>0<\/b> awaited/', $html);
     }
 
     public function test_a_teacher_can_work_the_door(): void

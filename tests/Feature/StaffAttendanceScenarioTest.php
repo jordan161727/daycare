@@ -178,9 +178,10 @@ class StaffAttendanceScenarioTest extends TestCase
         $this->assertStringContainsString('Rachel Kim', $html);
         $this->assertStringContainsString('Omar Haddad', $html);
 
-        // Hours for the days done: Rachel 8h07 + 7h38 + 8h = 23h45; Omar 8h + 8h = 16h.
-        $this->assertStringContainsString('data-hours="'.$this->rachel->id.'">23h 45m', $html);
-        $this->assertStringContainsString('data-hours="'.$this->omar->id.'">16h 00m', $html);
+        // Hours for the days done: Rachel 8h07 + 7h38 + 8h = 23h45, plus the 3h05 she has
+        // been on since 7:25 this morning, marked as still running; Omar 8h + 8h = 16h.
+        $this->assertStringContainsString('data-hours="'.$this->rachel->id.'"><span data-hours-total>26h 50m</span><span class="muted" style="display: block;', $html);
+        $this->assertStringContainsString('data-hours="'.$this->omar->id.'"><span data-hours-total>16h 00m', $html);
     }
 
     public function test_the_week_leaves_as_a_file_that_says_what_the_grid_says(): void
@@ -195,7 +196,7 @@ class StaffAttendanceScenarioTest extends TestCase
         $rows = collect();
         Excel::assertDownloaded('timesheet-2026-10-12-to-2026-10-16.csv', function (StaffTimesheetExport $export) use (&$rows) {
             $rows = $export->collection();
-            $this->assertSame(['Staff ID', 'Name', 'Role', 'Rate', 'Date', 'Day', 'Time in', 'Time out', 'Status', 'Week total (h)'], $export->headings());
+            $this->assertSame(['Staff ID', 'Name', 'Role', 'Rate', 'Date', 'Day', 'Time in', 'Time out', 'Punches', 'Hours', 'Status', 'Edited', 'Week total (h)'], $export->headings());
 
             return true;
         });
@@ -203,17 +204,21 @@ class StaffAttendanceScenarioTest extends TestCase
         // A row per person per day with a punch: Rachel Mon–Thu, Omar Mon only (Tue has no punch, Wed is off, Thu not in).
         $rachel = $rows->where(1, 'Rachel Kim')->values();
         $this->assertSame(['2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15'], $rachel->pluck(4)->all());
-        $this->assertSame(['On time', 'Late', 'Edited', 'On time'], $rachel->pluck(8)->all());
+        // Thursday is today and still open: On shift, 0 h until the clock-out (B-32).
+        $this->assertSame(['On time', 'Late', 'Edited', 'On shift'], $rachel->pluck(10)->all());
+        $this->assertSame(['', '', 'Edited', ''], $rachel->pluck(11)->all());
         $this->assertSame(['7:28 AM', '3:35 PM', 'Mon'], [$rachel[0][6], $rachel[0][7], $rachel[0][5]]);
         $this->assertSame('3:30 PM', $rachel[2][7]);
-        $this->assertNull($rachel[3][7], 'still on shift: no time out yet');
+        $this->assertSame('', $rachel[3][7], 'still on shift: no time out yet');
+        $this->assertSame('0.00', $rachel[3][9]);
         $this->assertSame(['Lead Teacher', 24.0], [$rachel[0][2], (float) $rachel[0][3]]);
-        $this->assertSame(23.8, (float) $rachel[0][9], 'the days done, in hours: 8h07 + 7h38 + 8h');
+        $this->assertSame('23.75', $rachel[0][12], 'the days done, in hours: 8h07 + 7h38 + 8h');
+        $this->assertSame('23.75', number_format($rachel->sum(9), 2), 'the total is the Hours column added up');
 
         $omar = $rows->where(1, 'Omar Haddad')->values();
         $this->assertSame(['2026-10-12'], $omar->pluck(4)->all());
-        $this->assertSame('On time', $omar[0][8]);
-        $this->assertSame(8.0, (float) $omar[0][9]);
+        $this->assertSame('On time', $omar[0][10]);
+        $this->assertSame('8.00', $omar[0][12]);
         $this->assertCount(0, $rows->where(1, 'Priya Nair'), 'not punched in yet this week');
 
         // A teacher asking for the file gets the page's own refusal, not everybody's pay.

@@ -16,8 +16,19 @@
          first, then ticked by the browser — on the centre's clock, never the
          browser's: a director reading this from Manila saw 11:07 PM while the
          rooms were at ten in the morning (QA #4, 12 Nov 2026). --}}
-    <div>
-        <p class="text-sm font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">Daycare management</p>
+    {{-- The sync (11 Dec 2026): the counts below are drawn once, so a
+         dashboard left open kept the morning's numbers while the tablets
+         checked children in. It redraws itself every minute while on screen
+         and online — as the floor plan does — and at once when it is looked
+         at again after being away a minute or more.
+         In place (QA, 15 Dec 2026): only the figures below — the part marked
+         data-live-sync-swap — are drawn again, from a fresh copy of the page
+         (window.liveSync.swap, resources/js/live-sync.js). The page is never
+         reloaded under somebody, and an open menu or dialog stays open. --}}
+    <div x-data="{ loadedAt: Date.now(), redraw() { if (! navigator.onLine || document.hidden) return; this.loadedAt = Date.now(); (window.liveSync ? window.liveSync.swap() : Promise.reject()).catch(() => { if (! (window.liveSync && window.liveSync.busy())) location.reload(); }); } }" data-dashboard-sync
+         x-init="setInterval(() => redraw(), 60000);
+                 document.addEventListener('visibilitychange', () => { if (! document.hidden && Date.now() - loadedAt > 60000) redraw(); });">
+        <p class="text-sm font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">{{ $appName }}</p>
         <h1 class="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Dashboard</h1>
         <p class="mt-2 text-base text-slate-500 dark:text-slate-400" data-dashboard-clock data-time-zone="{{ config('app.timezone') }}"
            x-data="{ at: '', zone: @js(config('app.timezone')) }"
@@ -28,6 +39,7 @@
 
     {{-- The seven cards: where every child on today's floor is, and how many
          adults are with them. --}}
+    <div data-live-sync-swap="dashboard">
     <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7" data-dashboard-cards>
         @foreach([
             ['Booked today', $snapshot['scheduled'], 'of '.$snapshot['enrolled'].' enrolled', 'scheduled'],
@@ -85,6 +97,10 @@
                          (QA, 17 Nov 2026) — "Covered" above only reads who is in now. --}}
                     @if($room['scheduleWarning'] ?? null)
                         <p class="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-300" data-schedule-warning>⚠ {{ $room['scheduleWarning'] }}</p>
+                    @endif
+                    {{-- The room's ratio is looser than New York's for its ages (QA B-09) — said on every tile until it is settled. --}}
+                    @if($room['ratioWarning'] ?? null)
+                        <p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300" data-ratio-warning="{{ $room['room'] }}">⚠ Ratio 1:{{ $room['ratio'] }} — {{ $room['ratioWarning'] }}</p>
                     @endif
                     {{-- More enrolled or booked than places: warned, never blocked. --}}
                     @if($room['capacityWarning'] ?? null)
@@ -157,6 +173,8 @@
             @endforelse
         </div>
     </section>
+
+    </div>{{-- /data-live-sync-swap --}}
 
     <section class="mt-6"><h2 class="text-lg font-bold">Quick actions</h2><div class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">@if(auth()->user()->isAdmin())<x-quick-action href="{{ route('children.import.form') }}" title="Import Children" text="Upload a class roster" icon="upload" />@endif <x-quick-action href="{{ route('attendance.index') }}" title="Attendance" text="Mark today's attendance" icon="check" />@if(auth()->user()->isAdmin())<x-quick-action href="{{ route('reports.index') }}" title="Reports" text="View attendance trends" icon="chart" />@endif <x-quick-action href="{{ route('attendance.month-sheet') }}" title="History" text="Every sign-in and out, month by month" icon="clock" /></div></section>
 @endsection

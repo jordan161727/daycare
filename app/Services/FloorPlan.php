@@ -29,6 +29,11 @@ class FloorPlan
         $timezone = config('app.timezone');
         $now = ($now ?? now())->copy()->timezone($timezone);
         $today = $now->toDateString();
+
+        // Today's week in line with each child's registered days first, so
+        // Booked today and the staff counts read the register's own answer
+        // (QA, 15 Dec 2026). See WeekSchedule::alignToRegisteredDays.
+        app(\App\Services\WeekSchedule::class)->alignToRegisteredDays($now->copy()->startOfWeek(Carbon::MONDAY)->toDateString());
         $afternoon = $view === 'afternoon';
 
         // The hour the plan is drawn for: this minute, or the hour the
@@ -99,6 +104,8 @@ class FloorPlan
                 'room' => $room,
                 'ages' => $this->centre->ages($room),
                 'ratio' => $ratio,
+                // Looser than New York's for these ages, until OCFS confirms (QA B-09).
+                'ratioWarning' => $this->centre->ratioWarning($room),
                 'capacity' => $capacity,
                 'in' => $in,
                 'booked' => $booked,
@@ -260,7 +267,26 @@ class FloorPlan
                 'short' => collect($rooms)->where('tone', 'short')->count(),
             ],
             'rooms' => array_values($rooms),
+            // Kitchen, Chores and Admin (Jordan, 22 Dec 2026): who checked in
+            // there at a kiosk and is on the clock, this minute, in both views.
+            'areas' => $this->areas(),
         ];
+    }
+
+    /** @return array<string, array{label: string, count: int, names: list<string>}> */
+    private function areas(): array
+    {
+        $presence = app(StaffPresence::class);
+
+        return collect(\App\Models\StaffRoomCheckin::AREAS)->map(function (string $label, string $area) use ($presence) {
+            $here = $presence->staffInArea($area);
+
+            return [
+                'label' => $label,
+                'count' => $here->count(),
+                'names' => $here->map(fn ($row) => $row->user->firstName())->values()->all(),
+            ];
+        })->all();
     }
 
     /**

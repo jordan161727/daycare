@@ -36,7 +36,23 @@
                                 {{ $admin->card_issued_at ? 'Issued '.$admin->card_issued_at->format('M j, Y') : 'None' }}
                             </td>
                             <td class="px-3 py-3 text-right">
-                                <a href="{{ route('teachers.show', $admin) }}" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold transition hover:bg-slate-100 dark:border-white/10 dark:hover:bg-white/10">Open record</a>
+                                <div class="flex items-center justify-end gap-2">
+                                <a href="{{ route('staff.show', $admin) }}" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold transition hover:bg-slate-100 dark:border-white/10 dark:hover:bg-white/10">Open record</a>
+                                {{-- QA B-34: the way back out. The director's only; never the last director or administrator. --}}
+                                @if(\App\Services\LoginTypes::canGrantDirector(auth()->user()))
+                                    @if($refused[$admin->id])
+                                        <span class="text-xs text-slate-400" title="{{ $refused[$admin->id] }}" data-remove-admin-refused="{{ $admin->id }}">Can’t remove</span>
+                                    @else
+                                        <form method="POST" action="{{ route('settings.administrators.remove', $admin) }}" data-remove-admin="{{ $admin->id }}"
+                                              onsubmit="return confirm(@js($admin->is(auth()->user())
+                                                  ? 'Remove YOUR OWN admin access? You lose Settings and the director pages as soon as you confirm, and only another director can give it back.'
+                                                  : 'Remove '.$admin->name.'’s admin access? They become a Teacher login and lose the director pages and their tablet-setup PIN at once. Their job stays as it is.'))">
+                                            @csrf<input type="hidden" name="confirmed" value="1">
+                                            <button type="submit" class="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 dark:border-rose-400/30 dark:text-rose-300 dark:hover:bg-rose-500/10">Remove admin access</button>
+                                        </form>
+                                    @endif
+                                @endif
+                                </div>
                             </td>
                         </tr>
                     @endforeach
@@ -47,7 +63,7 @@
         {{-- Said plainly, because the alternative is somebody hunting this page
              for an "Add administrator" button that was never here. --}}
         <p class="mt-4 text-xs text-slate-500 dark:text-slate-400">
-            Somebody becomes an administrator on their own staff record. This page is the list, not the way in.
+            Somebody becomes an administrator on their own staff record (Login type: Director). Remove admin access here, or on the record by setting the login type back to Teacher, Kitchen or Chores — the job title is never changed by either.
         </p>
     </div>
 </div>

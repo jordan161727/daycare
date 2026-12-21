@@ -96,8 +96,11 @@ return [
         'users' => [
             'provider' => 'users',
             'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
-            'expire' => 60,
-            'throttle' => 60,
+            // How long an emailed Forgot password? link works, in minutes.
+            'expire' => (int) env('PASSWORD_RESET_EXPIRE_MINUTES', 60),
+            // One email per address per this many seconds; a second ask
+            // inside it gets the same answer and no email.
+            'throttle' => (int) env('PASSWORD_RESET_EMAIL_SECONDS', 60),
         ],
     ],
 
@@ -113,5 +116,31 @@ return [
     */
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
+
+    /*
+    | Sign-in and Forgot password throttling (QA round 6, B-31) — see
+    | App\Services\SignInThrottle. Per address and IP: this many tries in
+    | decay_seconds, then that address is held from that IP until the
+    | window passes. Per IP alone, a looser limit, so one machine cannot
+    | work through many addresses. The kiosk has its own (config/kiosk.php).
+    */
+
+    'throttle' => [
+        'attempts' => (int) env('LOGIN_MAX_ATTEMPTS', 5),
+        'decay_seconds' => (int) env('LOGIN_DECAY_SECONDS', 300),
+        'ip_attempts' => (int) env('LOGIN_IP_MAX_ATTEMPTS', 20),
+        'ip_decay_seconds' => (int) env('LOGIN_IP_DECAY_SECONDS', 900),
+    ],
+
+    /*
+     | Forgot password? requests from one device (IP): about five per quarter
+     | hour. Past it the page still says the same neutral sentence — it just
+     | sends nothing — so the limit cannot be used to test which addresses
+     | have accounts.
+     */
+    'reset_throttle' => [
+        'ip_attempts' => (int) env('PASSWORD_RESET_IP_MAX', 5),
+        'ip_decay_seconds' => (int) env('PASSWORD_RESET_IP_DECAY_SECONDS', 900),
+    ],
 
 ];

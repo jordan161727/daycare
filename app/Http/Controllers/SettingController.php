@@ -133,6 +133,7 @@ class SettingController extends Controller implements \Illuminate\Routing\Contro
             'centre' => collect(\App\Services\CentreSettings::KEYS)->map(fn ($meta, $key) => $centre->get($key))->all(),
             'warnings' => $centre->warnings(),
             'outsideHours' => $centre->childrenOutsideHours(),
+            'hoursGap' => $centre->childrenHoursGap(),
         ]);
     }
 
@@ -223,10 +224,39 @@ class SettingController extends Controller implements \Illuminate\Routing\Contro
     /** Who may open the director's screens, and who issued their card. */
     public function administrators()
     {
+        $admins = User::where('role', 'admin')->orderBy('name')->get();
+
         return view('settings.administrators', [
             'tab' => 'administrators',
-            'admins' => User::where('role', 'admin')->orderBy('name')->get(),
+            'admins' => $admins,
+            // Why each one's access may not be taken away, if it may not (LoginTypes::removalRefused).
+            'refused' => $admins->mapWithKeys(fn (User $a) => [$a->id => \App\Services\LoginTypes::removalRefused($a, auth()->user())]),
         ]);
+    }
+
+    /**
+     * "Remove admin access" (QA B-34): the account goes back to a Teacher
+     * login — its job is not touched — after the page's confirm. Refused for
+     * anyone but the director, and for the last director or administrator.
+     */
+    public function removeAdministrator(\Illuminate\Http\Request $request, User $user)
+    {
+        abort_unless($user->isAdmin(), 404);
+
+        try {
+            // Back to their own role underneath (B-36): Teacher, Chores or Kitchen.
+            $base = $user->baseRole() ?? 'teacher';
+            app(\App\Services\LoginTypes::class)->apply($user, $base, $request->user(), $request->boolean('confirmed'));
+        } catch (\Illuminate\Validation\ValidationException $refused) {
+            return redirect()->route('settings.administrators')->with('error', collect($refused->errors())->flatten()->first());
+        }
+
+        // Somebody who removed their own access has nothing left to see here.
+        if ($user->is($request->user())) {
+            return \App\Services\StaffRoles::afterOwnAdminRemoved($request);
+        }
+
+        return redirect()->route('settings.administrators')->with('success', $user->name.'’s admin access was removed. They now sign in as '.\App\Services\StaffRoles::label($base).'.');
     }
 
     /**

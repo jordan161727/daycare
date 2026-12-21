@@ -34,6 +34,9 @@
         'roomValued' => StaffRule::ROOM_VALUED, 'staffValued' => StaffRule::STAFF_VALUED,
         'old' => ['kind' => old('kind', 'all'), 'date' => old('date', today()->toDateString()), 'until' => old('until', ''), 'from' => old('from', ''), 'to' => old('to', ''), 'reason' => old('reason', 'sick'), 'paid' => old('paid', '0'), 'note' => old('note', '')],
         'editingOff' => (int) old('editing_off', 0),
+        // The rule form after a refused save keeps what was picked (QA, 22 Dec 2026).
+        'oldRule' => old('rule_type') !== null ? ['rule_type' => old('rule_type'), 'priority' => old('priority', 'HARD'), 'day' => old('day', 'ALL'), 'time_1' => old('time_1', ''), 'time_2' => old('time_2', ''), 'number' => old('number', ''), 'value_text' => old('value_text', ''), 'source_note' => old('source_note', '')] : null,
+        'editingRule' => (int) old('editing_rule', 0),
     ]))" style="display: flex; flex-direction: column; gap: 20px;">
 
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;">
@@ -71,7 +74,7 @@
                    x-show="matches(@js(strtolower($person->name.' '.$person->jobRole().' '.($person->classroom ?? ''))))" data-staff-row="{{ $person->id }}">
                     <span class="av" style="background: #dcebfa; color: #1b5e91; width: 30px; height: 30px;" title="{{ $person->name }} — badge {{ $ini($person) }} (badges are kept unique across the team)">{{ $ini($person) }}</span>
                     <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
-                        <span style="font-weight: 600; font-size: 14px;">{{ $person->name }}</span>
+                        <span style="font-weight: 600; font-size: 14px;">{{ $person->name }}@if($person->distinctName() !== $person->name) <span class="muted" style="font-weight: 500; font-size: 12px;" data-same-name>{{ $person->staffId() }}</span>@endif</span>
                         <span style="font-size: 12px;" class="muted">{{ $person->employmentLabel() }} · {{ $person->classroom ?: '—' }}</span>
                     </span>
                     <span style="width: 9px; height: 9px; border-radius: 50%; background: {{ $st['dot'] }}; flex: none;" title="{{ $st['text'] }}" data-status-dot="{{ $st['key'] }}"></span>
@@ -80,11 +83,30 @@
             @if($people->isEmpty())
                 <p style="padding: 14px; font-size: 13px;" class="muted">Nobody on the team yet. Add staff to start.</p>
             @endif
+            {{-- Administrators (Jordan, 22 Dec 2026): full rows, with whether
+                 their kiosk PIN is set — Admin at the kiosks needs one. --}}
+            @if($admins->isNotEmpty())
+                <div style="border-top: 1px solid #f0f1f5; margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 2px;" data-admin-list>
+                    <span class="lbl" style="padding: 0 8px 4px;">Administrators</span>
+                    @foreach($admins as $person)
+                        @php($st = $statuses[$person->id])
+                        <a href="{{ route('staff.show', [$person, 'tab' => $tab]) }}" class="srow {{ $selected?->id === $person->id ? 'on' : '' }}"
+                           x-show="matches(@js(strtolower($person->name.' administrator admin director '.$person->jobRole())))" data-staff-row="{{ $person->id }}" data-admin-row>
+                            <span class="av" style="background: #e0e7ff; color: #3730a3; width: 30px; height: 30px;" title="{{ $person->name }} — badge {{ $ini($person) }}">{{ $ini($person) }}</span>
+                            <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+                                <span style="font-weight: 600; font-size: 14px;">{{ $person->distinctName() }}</span>
+                                <span style="font-size: 12px;" class="muted">{{ $person->jobRoleOrLegacy() ?? 'Administrator' }} · <span data-admin-pin="{{ $person->hasKioskPin() ? 'set' : 'none' }}">{{ $person->hasKioskPin() ? 'Kiosk PIN set' : 'No kiosk PIN' }}</span></span>
+                            </span>
+                            <span style="width: 9px; height: 9px; border-radius: 50%; background: {{ $st['dot'] }}; flex: none;" title="{{ $st['text'] }}" data-status-dot="{{ $st['key'] }}"></span>
+                        </a>
+                    @endforeach
+                </div>
+            @endif
             @if($offSchedule->isNotEmpty())
                 <div style="border-top: 1px solid #f0f1f5; margin-top: 8px; padding: 10px 8px 2px; display: flex; flex-direction: column; gap: 6px;" data-off-schedule>
                     <span class="lbl">Not on the schedule</span>
                     @foreach($offSchedule as $person)
-                        <a href="{{ route('staff.show', [$person, 'tab' => $tab]) }}" style="font-size: 13px; color: #5f6676; {{ $selected?->id === $person->id ? 'font-weight: 700;' : '' }}" x-show="matches(@js(strtolower($person->name.' '.$person->jobRole())))">{{ $person->name }} · {{ $person->employment === 'INACTIVE' ? 'Inactive' : $person->jobRole() }}</a>
+                        <a href="{{ route('staff.show', [$person, 'tab' => $tab]) }}" style="font-size: 13px; color: #5f6676; {{ $selected?->id === $person->id ? 'font-weight: 700;' : '' }}" x-show="matches(@js(strtolower($person->name.' '.$person->jobRole())))">{{ $person->distinctName() }} · {{ $person->employment === 'INACTIVE' ? 'Inactive' : $person->jobRole() }}</a>
                     @endforeach
                 </div>
             @endif
@@ -99,6 +121,7 @@
                         <span class="av" style="width: 52px; height: 52px; font-size: 17px; background: #dcebfa; color: #1b5e91;" title="{{ $selected->name }} — badge {{ $ini($selected) }} (badges are kept unique across the team)">{{ $ini($selected) }}</span>
                         <div style="display: flex; flex-direction: column; gap: 3px;">
                             <span style="font-size: 22px; font-weight: 700;">{{ $selected->name }}</span>
+                            @if($selected->distinctName() !== $selected->name)<span class="muted" style="font-size: 12.5px;" data-same-name-note>Another {{ $selected->name }} is on the team — this is {{ $selected->staffId() }}{{ $selected->classroom ? ', '.$selected->classroom : '' }}.</span>@endif
                             <span style="font-size: 13px;" class="muted">{{ $selected->jobRoleOrLegacy() ?? 'Role not set' }} · {{ $selected->employmentLabel() }} · {{ $selected->classroom ?: '—' }}</span>
                         </div>
                     </div>
@@ -109,12 +132,17 @@
                     <a href="{{ $tabUrl('rules') }}" class="ptab {{ $tab === 'rules' ? 'on' : '' }}">Rules · {{ $rules->count() }}</a>
                     <a href="{{ $tabUrl('attendance') }}" class="ptab {{ $tab === 'attendance' ? 'on' : '' }}">Attendance</a>
                     <a href="{{ $tabUrl('off') }}" class="ptab {{ $tab === 'off' ? 'on' : '' }}">Time off · {{ $selected->timeOff()->get()->filter(fn ($o) => $o->isUpcoming())->count() }}</a>
+                    @if(\App\Services\Permissions::enabled())
+                    <a href="{{ $tabUrl('access') }}" class="ptab {{ $tab === 'access' ? 'on' : '' }}" data-access-tab>Access</a>
+                    @endif
                 </nav>
             </div>
 
             {{-- ======== Details ======== --}}
             @if($tab === 'details')
-            <form method="POST" action="{{ route('staff.update', $selected) }}" style="padding: 20px 22px 24px; display: flex; flex-direction: column; gap: 16px;" data-details-form>
+            {{-- Unticking Director on an admin asks first (QA B-34). --}}
+            <form method="POST" action="{{ route('staff.update', $selected) }}" style="padding: 20px 22px 24px; display: flex; flex-direction: column; gap: 16px;" data-details-form
+                  onsubmit="const d = this.querySelector('[data-director-box]'); if (! d || d.dataset.was !== '1' || d.checked) return true; if (! confirm(d.dataset.removeConfirm)) return false; this.querySelector('[data-confirm-remove-admin]').value = '1'; return true;">
                 @csrf @method('PUT')
                 <div class="sec" style="padding: 18px;">
                     <div class="sech"><h2 style="font-size: 14px;">Contact</h2></div>
@@ -141,6 +169,38 @@
                                 <option value="">Not set</option>
                                 @foreach(\App\Models\User::JOB_ROLES as $option)<option value="{{ $option }}" @selected(old('job_role', $selected->jobRoleOrLegacy()) === $option)>{{ $option }}</option>@endforeach
                             </select></label>
+                        {{-- What they work as (17 Dec 2026, App\Services\StaffRoles).
+                             Classroom teacher is the account's base; Chores,
+                             Kitchen and Director are the workspaces they may
+                             pick at sign-in (users.allowed_roles, the one
+                             source). Director is admin access: only the
+                             director sees its box, and unticking it on an
+                             admin asks first (QA B-34). --}}
+                        @php($canGrantDirector = \App\Services\LoginTypes::canGrantDirector(auth()->user()))
+                        @php($ticked = old('allowed_roles_sent') ? (array) old('allowed_roles', []) : $selected->allowedRoles())
+                        @php($classroomOn = old('allowed_roles_sent') ? (bool) old('classroom_teacher') : \App\Services\StaffRoles::isClassroomTeacher($selected))
+                        <div class="fld" style="grid-column: 1 / -1;" data-allowed-roles><span class="lbl">Works as</span>
+                            <input type="hidden" name="allowed_roles_sent" value="1">
+                            <span style="display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 0;">
+                                <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="classroom_teacher" value="1" data-classroom-box @checked($classroomOn)> Classroom teacher</label>
+                                @foreach(['chores' => 'Chores', 'kitchen' => 'Kitchen'] as $value => $label)
+                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="allowed_roles[]" value="{{ $value }}" @checked(in_array($value, $ticked, true))> {{ $label }}</label>
+                                @endforeach
+                                @if($canGrantDirector)
+                                    <input type="hidden" name="director_shown" value="1">
+                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="allowed_roles[]" value="director" data-director-box data-was="{{ $selected->isAdmin() ? '1' : '0' }}"
+                                        data-remove-confirm="{{ $selected->is(auth()->user()) ? 'This removes YOUR OWN admin access: you lose Settings and the director pages as soon as you save. Continue?' : 'Remove '.$selected->name.'’s admin access? They lose the director pages and their tablet-setup PIN at once.' }}"
+                                        @checked(in_array('director', $ticked, true))> Director (admin access)</label>
+                                @elseif($selected->isAdmin())
+                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" checked disabled> {{ $selected->isOwner() ? 'Director' : 'Admin (office)' }}</label>
+                                @endif
+                            </span>
+                            <input type="hidden" name="confirm_remove_admin" value="0" data-confirm-remove-admin>
+                            <span class="muted" style="font-size: 12.5px;">Classroom teacher: attendance, children and messages for their rooms. With more than one, they choose today's at sign-in and can switch from the top bar.@unless($canGrantDirector) Only the director can give or take away Director.@endunless</span>
+                            @error('allowed_roles')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
+                            @error('allowed_roles.*')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
+                            @error('login_type')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
+                        </div>
                         <label class="fld"><span class="lbl">Home room</span>
                             <select class="inp" name="classroom">
                                 <option value="">—</option>
@@ -155,7 +215,7 @@
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
                     {{-- The clock on the wall: what they present at it. Neither
                          is their password — see teachers.show for why. --}}
-                    <div class="sec" style="padding: 18px;" data-time-clock>
+                    <div class="sec" style="padding: 18px; scroll-margin-top: 80px;" id="time-clock" data-time-clock>
                         <div class="sech"><h2 style="font-size: 14px;">Time clock</h2></div>
                         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px;">
                             <div style="display: flex; justify-content: space-between;"><span class="muted">Staff ID</span><b>{{ $selected->staffId() }}</b></div>
@@ -182,6 +242,8 @@
                             <label class="fld"><span class="lbl">Again</span><input class="inp" form="pin-form" type="password" name="kiosk_pin_confirmation" inputmode="numeric" maxlength="{{ $pinLength }}" required style="width: 90px; text-align: center; letter-spacing: .3em;" placeholder="{{ str_repeat('•', $pinLength) }}"></label>
                             <button type="submit" class="btn sm pri" form="pin-form">Save PIN</button>
                         </div>
+                        {{-- A refused PIN says why here, beside the boxes, not at the top of the page. --}}
+                        @error('kiosk_pin')<span style="font-size: 12.5px; color: #be123c;" role="alert" data-pin-error>{{ $message }}</span>@enderror
                         <span style="font-size: 12px;" class="faint">A reprint issues a new card and the old one stops working. The PIN is the fallback for the morning the card is at home.</span>
                     </div>
 
@@ -226,7 +288,7 @@
                     <div class="sec" style="padding: 18px;" data-login>
                         <div class="sech"><h2 style="font-size: 14px;">AngelNest login</h2></div>
                         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px;">
-                            <div style="display: flex; justify-content: space-between;"><span class="muted">Can sign in</span><b>Yes · {{ $selected->role }}{{ $selected->mustChangePassword() ? ' · must pick a password' : '' }}</b></div>
+                            <div style="display: flex; justify-content: space-between;"><span class="muted">Can sign in</span><b data-login-type>@if($selected->isInactiveStaff())No (inactive)@else{{ 'Yes · '.$selected->rolesLabel() }}{{ $selected->mustChangePassword() ? ' · must pick a password' : '' }}@endif</b></div>
                             <div style="display: flex; justify-content: space-between;"><span class="muted">Last sign-in</span><b>{{ $lastSignIn ? ($lastSignIn->isToday() ? 'Today '.$lastSignIn->format('g:i A') : ($lastSignIn->isYesterday() ? 'Yesterday' : $lastSignIn->format('M j, Y'))) : 'Never' }}</b></div>
                         </div>
                         {{-- The director types the password and hands it over,
@@ -239,6 +301,17 @@
                         </div>
                         @error('password')<span style="font-size: 12.5px; color: #be123c;" data-password-error>{{ $message }}</span>@enderror
                         <span style="font-size: 12px;" class="faint">At least 12 characters, with letters and numbers. The old password stops working straight away.</span>
+                        {{-- Who gave or took away admin access, when, and from what to
+                             what (B-34 follow-up, Dec 2026). Settings › Login history has
+                             the same rows. --}}
+                        @if(isset($accessChanges) && $accessChanges->isNotEmpty())
+                            <div style="border-top: 1px solid #f0f1f5; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;" data-access-changes>
+                                <b style="font-size: 13px;">Access changes</b>
+                                @foreach($accessChanges as $change)
+                                    <div data-access-change="{{ $change->outcome }}"><span class="muted">{{ $change->created_at->format('M j, Y g:i A') }}</span> · {{ $change->label() }}@if($change->detail) ({{ $change->detail }})@endif · by {{ $change->by?->name ?? 'a director' }}</div>
+                                @endforeach
+                            </div>
+                        @endif
                     </div>
                 </div>
                 <div style="display: flex; justify-content: flex-end; gap: 8px;"><a class="btn" href="{{ $tabUrl('details') }}">Cancel</a><button type="submit" class="btn pri">Save changes</button></div>
@@ -263,7 +336,8 @@
                             @if(in_array($rule->rule_type, StaffRule::NOT_YET_ENFORCED, true))<span style="font-size: 12px; color: #b45309; font-weight: 600;">Recorded, but the schedule does not act on this rule yet.</span>@endif
                         </div>
                         <button type="button" class="btn sm" @click="editRule({{ $rule->id }})">Edit</button>
-                        <form method="POST" action="{{ route('teachers.rules.destroy', [$selected, $rule]) }}" onsubmit="return confirm('Remove this rule? The next generated schedule will stop honoring it.')">@csrf @method('DELETE')<button type="submit" class="btn sm" style="color: #be123c;">Delete</button></form>
+                        {{-- Asks in place, not with the browser's confirm() (QA, 22 Dec 2026). --}}
+                        <x-inline-confirm :action="route('teachers.rules.destroy', [$selected, $rule])" label="Delete" prompt="Remove this rule? The next schedule stops honoring it." yes="Yes, delete" data-rule-delete />
                     </div>
                 @empty
                     <div style="padding: 14px; border: 1px dashed #cfd3de; border-radius: 12px; font-size: 13px;" class="muted" data-no-rules>No rules yet — the schedule treats {{ $selected->firstName() }} as available {{ StaffRule::formatTime((int) config('daycare.default_earliest')) }} – {{ StaffRule::formatTime((int) config('daycare.close')) }} every weekday.</div>
@@ -272,6 +346,7 @@
                 <form method="POST" :action="rule.id ? rule.url : @js(route('teachers.rules.store', $selected))" class="dashed" data-rule-form>
                     @csrf
                     <template x-if="rule.id"><input type="hidden" name="_method" value="PUT"></template>
+                    <input type="hidden" name="editing_rule" :value="rule.id || ''">
                     <span style="font-weight: 700; font-size: 14px;" x-text="rule.id ? 'Edit the rule' : 'Add a rule'">Add a rule</span>
                     <div class="grid-fit tight" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));">
                         <label class="fld"><span class="lbl">Rule</span>
@@ -370,6 +445,11 @@
             </div>
             @endif
 
+            {{-- ======== Access (permissions, Dec 2026) ======== --}}
+            @if($tab === 'access' && $access)
+            @include('permissions.access-form', ['person' => $selected, 'back' => 'staff', 'cancelUrl' => $tabUrl('access')])
+            @endif
+
             {{-- ======== Time off ======== --}}
             @if($tab === 'off')
             @php($off = $timeOff)
@@ -395,7 +475,7 @@
                             </div>
                             <div style="display: flex; gap: 6px;">
                                 <button type="button" class="btn sm" @click="editOff(@js(['id' => $entry->id, 'url' => route('staff.time-off.update', [$selected, $entry]), 'kind' => $entry->kind, 'date' => $entry->date->toDateString(), 'until' => $entry->until?->toDateString() ?? '', 'from' => StaffRule::toClock($entry->from_minute), 'to' => StaffRule::toClock($entry->to_minute), 'reason' => $entry->reason, 'paid' => $entry->paid ? '1' : '0', 'note' => $entry->note ?? '']))">Edit</button>
-                                <form method="POST" action="{{ route('staff.time-off.destroy', [$selected, $entry]) }}" onsubmit="return confirm('Remove this?')">@csrf @method('DELETE')<button type="submit" class="btn sm" style="color: #be123c;">Remove</button></form>
+                                <x-inline-confirm :action="route('staff.time-off.destroy', [$selected, $entry])" prompt="Remove this?" data-time-off-remove />
                             </div>
                         </div>
                     @empty
@@ -427,9 +507,11 @@
                             <select class="inp" name="paid" x-model="off.paid" :disabled="off.kind === 'extra'"><option value="0">Unpaid</option><option value="1">Paid (PTO / sick)</option></select></label>
                     </div>
                     <label class="fld"><span class="lbl">Note (director only)</span><input class="inp" name="note" x-model="off.note" placeholder="e.g. Doctor, bringing a note"></label>
-                    <div style="display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5;" :style="'background:' + ({bad: '#fff7f8', warn: '#fffbeb', ok: '#f0faf5'}[preview.tone])" data-preview>
-                        <span class="pill" :class="preview.tone" x-text="preview.tag"></span><span x-text="preview.text"></span>
-                    </div>
+                    <template x-if="preview">
+                        <div style="display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5;" :style="'background:' + ({bad: '#fff7f8', warn: '#fffbeb', ok: '#f0faf5'}[preview.tone])" data-preview>
+                            <span class="pill" :class="preview.tone" x-text="preview.tag"></span><span x-text="preview.text"></span>
+                        </div>
+                    </template>
                     <div style="display: flex; justify-content: flex-end; gap: 8px;">
                         <button type="button" class="btn" @click="resetOff()" x-text="off.id ? 'Cancel' : 'Clear'">Clear</button>
                         <button type="submit" class="btn pri">Save</button>
@@ -468,7 +550,8 @@
 document.addEventListener('alpine:init', () => {
     Alpine.data('staffPage', (opts) => ({
         search: '',
-        pinForm: false,
+        // Open again after a refused PIN, so the reason sits beside the boxes.
+        pinForm: @js($errors->has('kiosk_pin') || request()->boolean('pin')),
         // Open again after a refused save, so the reason sits beside the boxes.
         passwordForm: @js($errors->has('password')),
         showPay: false,
@@ -486,6 +569,10 @@ document.addEventListener('alpine:init', () => {
             this.off = { ...this.off, ...o };
             if (opts.editingOff) { this.off.id = opts.editingOff; }
             if (this.off.kind === 'extra') { this.off.reason = 'extra'; }
+            if (opts.oldRule) {
+                const was = opts.editingRule ? this.rules.find(x => x.id === opts.editingRule) : null;
+                this.rule = { ...this.rule, ...(was ? { id: was.id, url: was.url } : {}), ...opts.oldRule };
+            }
         },
 
         matches(text) { return text.includes(this.search.toLowerCase().trim()); },
@@ -524,9 +611,13 @@ document.addEventListener('alpine:init', () => {
             const label = date ? new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : 'that day';
             const s = this.shifts[date];
             if (this.off.kind === 'extra') return { tag: 'Schedule', tone: 'ok', text: `${this.first} will show as available on ${label} so you can add a shift.` };
-            if (! s) return { tag: 'Schedule', tone: 'ok', text: 'Not on the schedule that day — nothing to fix.' };
-            const was = this.clock(s.start) + ' – ' + this.clock(s.end), room = s.room || 'their room';
-            if (this.off.kind === 'all') return { tag: 'Conflict', tone: 'bad', text: `Scheduled ${was} in ${room} on ${label}. Saving removes the shift and the Schedule shows who could cover.` };
+            // Only the real Schedule, and which one (B-27): no schedule that
+            // week, no line; scheduled but off that day, says so.
+            if (! s) return null;
+            if (s.start === null) return { tag: 'Schedule', tone: 'ok', text: `Not on the ${s.schedule} that day — nothing to fix.` };
+            const range = this.clock(s.start) + ' – ' + this.clock(s.end), room = s.room || 'their room';
+            const was = range + ' (' + s.schedule + ')';
+            if (this.off.kind === 'all') return { tag: 'Conflict', tone: 'bad', text: `Scheduled ${range} in ${room} on ${label} (${s.schedule}). Saving removes the shift and the Schedule shows who could cover.` };
             const f = this.tmin(this.off.from), t = this.tmin(this.off.to);
             const whole = { tag: 'Conflict', tone: 'bad', text: `Scheduled ${was}. None of it is left — ${room} needs cover for the whole shift.` };
             if (this.off.kind === 'until') return f !== null && f >= s.end ? whole : (f !== null && f > s.start

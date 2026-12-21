@@ -38,16 +38,14 @@
                          brief, Nov 2026). Ticking the box and uploading the
                          same file again adds them. --}}
                     <div class="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900" role="alert" data-import-duplicates>
-                        <p class="font-semibold">Possible duplicates — not added:</p>
+                        <p class="font-semibold">Already on file — not added:</p>
                         <ul class="mt-2 list-inside list-disc space-y-1 text-sm">
                             @foreach(session('import_duplicates') as $duplicate)
                                 <li>{{ $duplicate }}</li>
                             @endforeach
                         </ul>
-                        <label class="mt-3 flex items-center gap-2 text-sm font-medium">
-                            <input type="checkbox" name="confirm_duplicates" value="1" class="rounded border-amber-400">
-                            These are different children — add them anyway when I upload the file again
-                        </label>
+                        {{-- No "add them anyway" since 16 Dec 2026: two children never share a name. --}}
+                        <p class="mt-3 text-sm" data-import-duplicates-help>A child with that name is already on file. If one of these really is another child, add a middle name or initial in the file and upload it again.</p>
                     </div>
                 @endif
 

@@ -394,6 +394,24 @@ class CheckInController extends Controller implements \Illuminate\Routing\Contro
             ] + $row);
         }
 
+        /*
+         * The sync (11 Dec 2026). The page counts from the rows it was drawn
+         * with, so a screen left open went on saying 9 in Toddler while the
+         * iPad beside it had checked in 11. The open page asks for the same
+         * rows again — same day, room, view and span, by the same address
+         * plus sync=1 — every few seconds and whenever it comes back into
+         * view, and swaps them in. Same query, same visibility rules: this
+         * is the page's own data, read fresh, and nothing else.
+         */
+        if ($request->boolean('sync')) {
+            return response()->json([
+                'rows' => $rows->keyBy('id'),
+                'awaited' => $stats['awaited'],
+                'comments' => $this->dayComments($rows, $date),
+                'at' => now()->toIso8601String(),
+            ]);
+        }
+
         return view('attendance.check-in', [
             'rows' => $rows,
             'defaultRoom' => $defaultRoom,
@@ -478,6 +496,11 @@ class CheckInController extends Controller implements \Illuminate\Routing\Contro
         // Active only: the screen lists nobody else, so a pending, withdrawn
         // or archived child reaches here only by a stale tab or a direct post.
         abort_unless($child->status === 'Active' && $child->isEnrolledOn($today), 422, $child->displayName().' is not on the roll today.');
+
+        // Not on a day the centre is closed (QA TA-04, Dec 2026).
+        if ($closed = self::closedMessage($today)) {
+            abort(422, $closed);
+        }
 
         // Checked before the row is written, so a refused code does not leave
         // an arrival behind it.
@@ -697,6 +720,23 @@ class CheckInController extends Controller implements \Illuminate\Routing\Contro
      * the door's own record. The door used to send these through the
      * register; now it keeps them, like everything else it writes.
      */
+    /**
+     * Why nobody can be signed in on this day, when the centre is closed
+     * on it (a holiday or closed day on the Calendar). Reopening the day
+     * there is the way to sign someone in after all.
+     */
+    private static function closedMessage(string $date): ?string
+    {
+        $closure = \App\Models\ClosureDay::whereDate('closed_on', $date)->first();
+        if (! $closure) {
+            return null;
+        }
+
+        $day = Carbon::parse($date);
+
+        return 'The center '.($day->isToday() ? 'is closed today' : 'was closed on '.$day->format('l, M j')).' ('.$closure->label().'). To sign a child in anyway, reopen the day on the Calendar first.';
+    }
+
     public function signInDay(Request $request)
     {
         $validated = $request->validate([
@@ -716,6 +756,12 @@ class CheckInController extends Controller implements \Illuminate\Routing\Contro
                 }
                 if ($child && ! $child->isEnrolledOn($value)) {
                     $fail($child->displayName().' was not on the roll on '.Carbon::parse($value)->format('l, M j').'.');
+
+                    return;
+                }
+                // Not on a day the centre was closed (QA TA-04, Dec 2026).
+                if ($closed = self::closedMessage($value)) {
+                    $fail($closed);
                 }
             }],
             'session' => ['nullable', 'in:AM,PM,FULL', function ($attribute, $value, $fail) use ($request) {

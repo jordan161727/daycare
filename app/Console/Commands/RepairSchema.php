@@ -37,6 +37,10 @@ class RepairSchema extends Command
             'enrollment_note' => fn (Blueprint $t) => $t->text('enrollment_note')->nullable(),
             'enrollment_note_at' => fn (Blueprint $t) => $t->timestamp('enrollment_note_at')->nullable(),
             'health' => fn (Blueprint $t) => $t->json('health')->nullable(),
+            // 2026_12_08_000001_add_permissions_to_children
+            'permissions' => fn (Blueprint $t) => $t->json('permissions')->nullable(),
+            // 2026_12_08_000002_add_about_to_children
+            'about' => fn (Blueprint $t) => $t->json('about')->nullable(),
             'custody_note' => fn (Blueprint $t) => $t->string('custody_note')->nullable(),
             'updated_by' => fn (Blueprint $t) => $t->foreignId('updated_by')->nullable()->constrained('users')->nullOnDelete(),
         ], $dry);
@@ -47,6 +51,59 @@ class RepairSchema extends Command
         $this->add('child_status_changes', [
             'event' => fn (Blueprint $t) => $t->string('event', 30)->default('status'),
             'note' => fn (Blueprint $t) => $t->text('note')->nullable(),
+        ], $dry);
+
+        // 2026_12_08_000003_add_billing_accounts
+        $this->create('billing_accounts', function (Blueprint $t) {
+            $t->id();
+            $t->string('number', 12)->unique();
+            $t->string('name')->nullable();
+            $t->timestamps();
+        }, $dry);
+        $this->add('children', [
+            'billing_account_id' => fn (Blueprint $t) => $t->foreignId('billing_account_id')->nullable()->constrained('billing_accounts')->nullOnDelete(),
+            'pay_type' => fn (Blueprint $t) => $t->string('pay_type', 20)->nullable(),
+            'parent_share' => fn (Blueprint $t) => $t->decimal('parent_share', 8, 2)->nullable(),
+            'weekly_tuition' => fn (Blueprint $t) => $t->decimal('weekly_tuition', 8, 2)->nullable(),
+            'security_deposit' => fn (Blueprint $t) => $t->decimal('security_deposit', 8, 2)->nullable(),
+            'credit_days' => fn (Blueprint $t) => $t->string('credit_days', 60)->nullable(),
+        ], $dry);
+
+        // 2026_12_08_000004_create_billing_entries
+        $this->create('billing_entries', function (Blueprint $t) {
+            $t->id();
+            $t->foreignId('billing_account_id')->constrained('billing_accounts')->cascadeOnDelete();
+            $t->string('kind', 10);
+            $t->decimal('amount', 10, 2);
+            $t->date('posted_on');
+            $t->date('week_of')->nullable();
+            $t->string('method', 30)->nullable();
+            $t->string('note', 160)->nullable();
+            $t->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+            $t->timestamps();
+            $t->unique(['billing_account_id', 'kind', 'week_of']);
+            $t->index(['billing_account_id', 'posted_on']);
+        }, $dry);
+
+        // 2026_12_09_000001_create_calendar_events_table
+        $this->create('calendar_events', function (Blueprint $t) {
+            $t->id();
+            $t->string('kind', 12);
+            $t->string('title', 120);
+            $t->date('starts_on');
+            $t->date('ends_on')->nullable();
+            $t->string('start_time', 5)->nullable();
+            $t->string('end_time', 5)->nullable();
+            $t->json('rooms')->nullable();
+            $t->string('detail', 500)->nullable();
+            $t->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+            $t->timestamps();
+            $t->index('starts_on');
+        }, $dry);
+
+        // 2026_12_09_000002_add_urgent_to_messages
+        $this->add('messages', [
+            'urgent' => fn (Blueprint $t) => $t->boolean('urgent')->default(false),
         ], $dry);
 
         $this->create('child_documents', function (Blueprint $t) {

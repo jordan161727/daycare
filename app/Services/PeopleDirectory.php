@@ -106,6 +106,16 @@ class PeopleDirectory
         return ['person' => Person::create($this->clean($fields)), 'existed' => false];
     }
 
+    /**
+     * A new person, always — never somebody already on file. For the record
+     * page's "Create a new person", which checks for a match itself and asks
+     * first (PersonController::store).
+     */
+    public function createNew(array $fields): Person
+    {
+        return Person::create($this->clean($fields));
+    }
+
     /** Change a person once, for every child they are linked to. */
     public function update(Person $person, array $fields): Person
     {

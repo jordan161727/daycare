@@ -108,8 +108,14 @@ class StaffTimesheetController extends Controller
         $staff = $this->staff();
         $role = trim((string) $request->input('role'));
 
-        $this->preload($staff, $start, $end);
-        $rows = $this->rows($staff, $dates, $role);
+        // A live-sync refresh names the parts it will swap in. While Live is
+        // on screen that is not the History grid, the heavy part of this
+        // page: skipped, so a clock-in shows in one round, not two (QA, 16 Dec 2026).
+        $parts = $request->header('X-Live-Sync-Parts');
+        $withGrid = $parts === null || in_array('staff-grid', explode(',', $parts), true);
+
+        $this->preload($staff, $withGrid ? $start : today(), $withGrid ? $end : today());
+        $rows = $withGrid ? $this->rows($staff, $dates, $role) : collect();
 
         // Live unless the address names a week or a day: a report row landing
         // here with ?open= wants the grid, not this morning's list.
@@ -129,7 +135,7 @@ class StaffTimesheetController extends Controller
             'role' => $role,
             'roles' => User::jobRolesAmong($staff),
             'live' => $this->live($shown),
-            'log' => $this->log($staff, $start, $end),
+            'log' => $withGrid ? $this->log($staff, $start, $end) : [],
         ]);
     }
 
@@ -375,12 +381,20 @@ class StaffTimesheetController extends Controller
     {
         $days = [];
         $worked = 0;
+        // The Week column counts a shift still running today (QA, 22 Dec
+        // 2026: someone on shift 0h 16m showed 0h 00m). Payroll and the
+        // export still read the completed minutes ('minutes', 'hours').
+        $shown = 0;
+        $live = false;
 
         foreach ($dates as $date) {
             $iso = $date->toDateString();
             $day = $this->clock->day($person->id, $iso);
 
             $worked += $day['worked'];
+            [$add, $running] = $this->shownMinutes($day, $iso);
+            $shown += $add;
+            $live = $live || $running;
 
             $days[$iso] = $this->cell($person, $iso, $day);
         }
@@ -413,7 +427,8 @@ class StaffTimesheetController extends Controller
             'rate' => auth()->user()?->can('view-pay') ? $person->pay_rate : null,
             'hours' => round($worked / 60, 1),
             'minutes' => $worked,
-            'total' => $this->duration($worked),
+            'total' => $this->duration($shown),
+            'total_live' => $live,
             'week_minutes' => (int) $weeks->sum('minutes'),
             'week_total' => $this->duration((int) $weeks->sum('minutes')),
             'overtime' => $weeks->contains('overtime', true),
@@ -507,6 +522,10 @@ class StaffTimesheetController extends Controller
             // and whether it is still open, so today's cell can say "On shift".
             'worked' => (int) $day['worked'],
             'so_far' => (int) $day['so_far'],
+            // Each stretch on the clock, and whether any punch was put right
+            // by hand — for the export's Punches and Edited columns (B-32).
+            'sessions' => $day['sessions'] ?? [],
+            'edited' => $day['punches']->contains(fn ($p) => $p->isCorrection()),
             'open' => (bool) $day['open'],
             'today' => $today,
             'future' => $future,
@@ -578,6 +597,35 @@ class StaffTimesheetController extends Controller
         }
 
         return self::ON_TIME;
+    }
+
+    /**
+     * The minutes a day adds to the Week column: today's so far while a
+     * shift is still open, otherwise the completed minutes. Only today — an
+     * earlier day left open is a missing clock-out to fix, not hours.
+     *
+     * @return array{0: int, 1: bool}  [minutes, still running]
+     */
+    private function shownMinutes(array $day, string $iso): array
+    {
+        $running = $iso === today()->toDateString() && ! empty($day['open']);
+
+        return [(int) ($running ? $day['so_far'] : $day['worked']), $running];
+    }
+
+    /** The Week column for one person after a save: [label, still running]. */
+    public function shownBetween(User $person, string $from, string $to): array
+    {
+        $minutes = 0;
+        $live = false;
+
+        foreach (Carbon::parse($from)->daysUntil($to) as $date) {
+            [$add, $running] = $this->shownMinutes($this->clock->day($person->id, $date->toDateString()), $date->toDateString());
+            $minutes += $add;
+            $live = $live || $running;
+        }
+
+        return [$this->duration($minutes), $live];
     }
 
     /** Paid minutes across a run of days, for the total at the end of a row. */

@@ -24,9 +24,18 @@ class ChildPerson extends Model
         'is_guardian', 'can_pickup', 'pickup_days', 'is_emergency',
         'pays_fees', 'gets_texts',
         'priority', 'restriction', 'source',
+        // Parent onboarding (24 Nov 2026): the one to call first, whether the
+        // parent app shows this child, and the office's custody notes.
+        'is_primary', 'can_view_in_app', 'custody_notes',
+        // Set through App\Services\AppParent, which keeps it to one a child.
+        'is_app_parent',
     ];
 
     protected $casts = [
+        // The one parent who uses the app for this child (App\Services\AppParent).
+        'is_app_parent' => 'boolean',
+        'is_primary' => 'boolean',
+        'can_view_in_app' => 'boolean',
         'is_guardian' => 'boolean',
         'can_pickup' => 'boolean',
         'is_emergency' => 'boolean',
@@ -44,6 +53,10 @@ class ChildPerson extends Model
      */
     protected static function booted(): void
     {
+        // Texts, a restriction, a new link: the Parent app badge recounts.
+        static::saved(fn () => \App\Services\ParentAppRoster::forgetBadge());
+        static::deleted(fn () => \App\Services\ParentAppRoster::forgetBadge());
+
         static::creating(function (self $link) {
             if (array_key_exists('gets_texts', $link->getAttributes())) {
                 return;

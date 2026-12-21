@@ -45,6 +45,11 @@ class Child extends Model
         'schedule_days' => 'array',
         'alerts' => 'array',
         'health' => 'array',
+        'permissions' => 'array',
+        'about' => 'array',
+        'parent_share' => 'decimal:2',
+        'weekly_tuition' => 'decimal:2',
+        'security_deposit' => 'decimal:2',
         'enrollment_gaps' => 'array',
         'enrollment_note_at' => 'datetime',
         'mother_ssn' => 'encrypted',
@@ -65,7 +70,7 @@ class Child extends Model
         'withdrawn_on',
         'withdrawal_reason', 'withdrawal_note', 'could_return',
         'enrollment_note', 'enrollment_note_at',
-        'health', 'custody_note',
+        'health', 'permissions', 'about', 'custody_note',
         'expected_hours_per_week',
         'drop_off_time',
         'pick_up_time',
@@ -82,7 +87,7 @@ class Child extends Model
         'classroom_override_from',
         'mother_name', 'mother_address', 'mother_home_phone', 'mother_employer', 'mother_work_phone', 'mother_fax', 'mother_cell', 'mother_email', 'mother_title', 'mother_ssn',
         'father_name', 'father_address', 'father_home_phone', 'father_employer', 'father_work_phone', 'father_fax', 'father_cell', 'father_email', 'father_title', 'father_ssn',
-        'email_address', 'parents_status', 'responsible_for_payment', 'emergency_contact', 'secondary_emergency_contact', 'emergency_telephone', 'emergency_relationship', 'emergency_license_number',
+        'email_address', 'parents_status', 'responsible_for_payment', 'billing_account_id', 'pay_type', 'parent_share', 'weekly_tuition', 'security_deposit', 'credit_days', 'emergency_contact', 'secondary_emergency_contact', 'emergency_telephone', 'emergency_relationship', 'emergency_license_number',
         'pickup_1_name', 'pickup_1_address', 'pickup_1_telephone', 'pickup_1_alternate', 'pickup_1_relationship', 'pickup_1_license_number',
         'pickup_2_name', 'pickup_2_address', 'pickup_2_telephone', 'pickup_2_alternate', 'pickup_2_relationship', 'pickup_2_license_number',
         'pickup_3_name', 'pickup_3_address', 'pickup_3_telephone', 'pickup_3_alternate', 'pickup_3_relationship', 'pickup_3_license_number', 'other_notes', 'important_notes', 'alerts',
@@ -238,11 +243,19 @@ class Child extends Model
     public const COULD_RETURN = ['Yes', 'No', 'Not sure'];
 
     /** The papers a record keeps, in the order the Documents card lists them. */
+    /*
+     * The Documents & office checklist (Dec 2026 profile draft): the papers
+     * and the office's own ticks, in the order the draft lists them, with the
+     * two consents the photo rules and messaging still read after them.
+     */
     public const DOCUMENT_KINDS = [
         'enrollment_packet' => 'Enrollment packet',
-        'medical_statement' => 'Medical statement (yearly)',
+        'policy_agreement' => 'Policy and enrollment agreement',
+        'medical_statement' => 'Medical statement (physical)',
         'immunization_record' => 'Immunization record',
         'allergy_care_plan' => 'Allergy care plan',
+        'handbook' => 'Parent handbook given',
+        'child_profile' => 'Child profile (About the child)',
         'photo_consent' => 'Photo consent',
         'sunscreen_consent' => 'Sunscreen & insect repellent consent',
     ];
@@ -269,6 +282,15 @@ class Child extends Model
     public function isPending(): bool
     {
         return $this->status === 'Pending';
+    }
+
+    /**
+     * Still Active with a last day on file: withdrawing, not yet off the roll
+     * (the nightly children:sync-enrollments does that the day after).
+     */
+    public function isLeaving(): bool
+    {
+        return $this->status === 'Active' && $this->withdrawn_on !== null;
     }
 
     /** On the subsidy: either DSS number on file. */
@@ -300,6 +322,122 @@ class Child extends Model
         return trim(($days ?? '').' '.($this->scheduleLabel() ?? ''));
     }
 
+    /**
+     * The permissions on the enrollment packet, in the packet's order. The
+     * ones about something put on the skin ask for the brand.
+     */
+    public const PERMISSIONS = [
+        'medical' => 'Emergency medical treatment',
+        'photos' => 'Photos, video and publicity',
+        'walks' => 'Walks to Cheektowaga Town Park',
+        'treats' => 'Holiday and birthday treats',
+        'sunscreen' => 'Sunscreen',
+        'ointment' => 'Diaper rash ointment',
+        'repellent' => 'Insect repellent',
+    ];
+
+    public const PERMISSIONS_WITH_BRAND = ['sunscreen', 'ointment', 'repellent'];
+
+    /**
+     * Every permission, answered or not: ['key', 'label', 'answer' (yes, no or
+     * null for not asked yet), 'signed_on' (Y-m-d or null), 'detail'].
+     *
+     * @return list<array{key: string, label: string, answer: ?string, signed_on: ?string, detail: ?string}>
+     */
+    public function permissionList(): array
+    {
+        $saved = is_array($this->permissions) ? $this->permissions : [];
+
+        return collect(self::PERMISSIONS)->map(function (string $label, string $key) use ($saved) {
+            $row = is_array($saved[$key] ?? null) ? $saved[$key] : [];
+            $answer = in_array($row['answer'] ?? null, ['yes', 'no'], true) ? $row['answer'] : null;
+
+            return [
+                'key' => $key,
+                'label' => $label,
+                'answer' => $answer,
+                'signed_on' => filled($row['signed_on'] ?? null) ? (string) $row['signed_on'] : null,
+                'detail' => filled($row['detail'] ?? null) ? (string) $row['detail'] : null,
+            ];
+        })->values()->all();
+    }
+
+    /** How many permissions nobody has asked the family about yet. */
+    public function permissionsNotAsked(): int
+    {
+        return collect($this->permissionList())->whereNull('answer')->count();
+    }
+
+    /** Whether the family allowed this one (false for not allowed and for not asked). */
+    public function allows(string $permission): bool
+    {
+        return $this->permissionAnswer($permission) === 'yes';
+    }
+
+    /** 'yes', 'no', or null for Not asked yet. */
+    public function permissionAnswer(string $permission): ?string
+    {
+        $answer = collect($this->permissionList())->firstWhere('key', $permission)['answer'] ?? null;
+
+        return in_array($answer, ['yes', 'no'], true) ? $answer : null;
+    }
+
+    /**
+     * "About the child", the family questionnaire, in the packet's groups.
+     * Each question: label, and optionally 'options' (a choice of buttons),
+     * 'long' (a box for a paragraph), 'full' (the whole row) and 'when'
+     * (only asked when another answer is Yes).
+     */
+    public const ABOUT = [
+        'Behaviour' => [
+            'disposition' => ['label' => 'General disposition', 'full' => true],
+            'upset' => ['label' => 'What makes them upset'],
+            'at_home' => ['label' => 'How it is handled at home'],
+            'fears' => ['label' => 'Fears'],
+            'comfort' => ['label' => 'What comforts them'],
+            'activity' => ['label' => 'Favourite activity'],
+            'other' => ['label' => 'Anything else to know'],
+        ],
+        'Eating' => [
+            'foods_refused' => ['label' => 'Foods refused'],
+            'favourite_foods' => ['label' => 'Favourite foods'],
+            'eating_problems' => ['label' => 'Eating problems'],
+            'dietary' => ['label' => 'Dietary restrictions'],
+        ],
+        'Toileting' => [
+            'toilet_tells' => ['label' => 'Says when they need to go', 'options' => ['Yes', 'No', 'Diapers']],
+            'toilet_words' => ['label' => 'Words they use'],
+            'toilet_help' => ['label' => 'Help needed'],
+        ],
+        'Before Little Angels' => [
+            'prior_care' => ['label' => 'Been in child care before', 'options' => ['No', 'Yes']],
+            'prior_how_long' => ['label' => 'How long', 'when' => 'prior_care'],
+            'prior_left' => ['label' => 'Reason for leaving', 'when' => 'prior_care'],
+            'expectations' => ['label' => "Family's expectations", 'long' => true, 'full' => true],
+            'comments' => ['label' => 'Other comments', 'long' => true, 'full' => true],
+        ],
+    ];
+
+    /** Every questionnaire key with its question, in order. */
+    public static function aboutQuestions(): array
+    {
+        return collect(self::ABOUT)->flatMap(fn (array $questions) => $questions)->all();
+    }
+
+    /** One answer from "About the child", or null when not given. */
+    public function about(string $key): ?string
+    {
+        $value = is_array($this->about) ? ($this->about[$key] ?? null) : null;
+
+        return blank($value) ? null : (string) $value;
+    }
+
+    /** Whether the family questionnaire has any answer on file. */
+    public function hasAbout(): bool
+    {
+        return collect(array_keys(self::aboutQuestions()))->contains(fn (string $key) => $this->about($key) !== null);
+    }
+
     /** The health facts beside the alerts: doctor, immunizations, medication. */
     public function health(string $key): ?string
     {
@@ -322,7 +460,7 @@ class Child extends Model
 
     public function documents()
     {
-        return $this->hasMany(ChildDocument::class)->latest();
+        return $this->hasMany(ChildDocument::class)->latest()->latest('id'); // same-second saves: the later one wins
     }
 
     public function notes()
@@ -350,8 +488,14 @@ class Child extends Model
     {
         $consent = $this->document('photo_consent');
 
+        // A signed form is consent unless the family said No on Permissions
+        // (QA retest, 15 Dec 2026). Requiring a Yes there as well counted
+        // 113 families who had signed as "unsigned", because nobody had
+        // answered the Permissions question yet; Not asked yet leaves the
+        // signed form standing, and only an explicit No takes it back.
         return $consent !== null
-            && ($consent->expires_on === null || $consent->expires_on->gte(Carbon::today()));
+            && ($consent->expires_on === null || $consent->expires_on->gte(Carbon::today()))
+            && $this->permissionAnswer('photos') !== 'no';
     }
 
     /**
@@ -380,25 +524,75 @@ class Child extends Model
      */
     public function missingItems(): array
     {
-        $gaps = [];
+        // The list's filters, read off the one check (recordChecks).
+        return array_intersect_key($this->recordGaps(), self::GAPS);
+    }
 
-        if ($this->guardianLink() === null) {
-            $gaps['guard'] = self::GAPS['guard'];
-        }
-        if (! $this->hasEmergencyContact()) {
-            $gaps['emerg'] = self::GAPS['emerg'];
-        }
-        if ($this->immunizationsDue()) {
-            $gaps['imm'] = self::GAPS['imm'];
-        }
-        if (! $this->photoConsentOnFile()) {
-            $gaps['photo'] = self::GAPS['photo'];
-        }
-        if (! $this->hoursAgreed()) {
-            $gaps['hours'] = self::GAPS['hours'];
+    /**
+     * Every check on a child's record: the one completeness rule (QA, Dec
+     * 2026). Ava Cruz read "Complete" on the list, "90% complete" on her
+     * record, and her record's chips named four things more — three checks
+     * that had grown apart. The list's badge, the record's percentage and
+     * its "to finish" chips all read this now.
+     *
+     * Reads personLinks (with their people, for the licence) and documents:
+     * load them before asking down a roll.
+     *
+     * @return array<string, array{label: string, ok: bool}>
+     */
+    public function recordChecks(): array
+    {
+        $check = fn (string $label, bool $ok) => ['label' => $label, 'ok' => $ok];
+
+        $checks = [
+            'guard' => $check(self::GAPS['guard'], $this->guardianLink() !== null),
+            'emerg' => $check(self::GAPS['emerg'], $this->hasEmergencyContact()),
+            'imm' => $check(self::GAPS['imm'], ! $this->immunizationsDue()),
+            'hours' => $check(self::GAPS['hours'], $this->hoursAgreed()),
+            'photo' => $check(self::GAPS['photo'], $this->photoConsentOnFile()),
+            'birth_date' => $check('Date of birth', $this->birthDate() !== null),
+            // Anyone cleared to collect needs a licence number to check at the door.
+            'licence' => $check('Driver\'s licence for pick-up', ! $this->personLinks->contains(
+                fn (ChildPerson $link) => $link->can_pickup && blank($link->restriction) && $link->person && blank($link->person->drivers_license)
+            )),
+            'address' => $check('Home address', collect([$this->address, $this->city, $this->state, $this->zip])->filter(fn ($v) => filled($v))->isNotEmpty()),
+        ];
+
+        $allergic = collect(is_array($this->alerts) ? $this->alerts : [])->contains(fn ($a) => ($a['type'] ?? null) === 'allergy');
+
+        foreach (self::DOCUMENT_KINDS as $kind => $label) {
+            // Photo consent is the photo check above; the allergy care plan
+            // is only asked for when there is an allergy.
+            if ($kind === 'photo_consent' || ($kind === 'allergy_care_plan' && ! $allergic)) {
+                continue;
+            }
+
+            $doc = $this->document($kind);
+            $label = preg_replace('/\s*\(.*\)$/', '', $label);
+
+            if ($kind === 'medical_statement' && $doc !== null) {
+                $checks['doc:'.$kind] = $check('Medical statement (renew)', $doc->status()[1] !== 'bad');
+
+                continue;
+            }
+
+            $checks['doc:'.$kind] = $check($label, $doc !== null);
         }
 
-        return $gaps;
+        $notAsked = $this->permissionsNotAsked();
+        $checks['permissions'] = $check('Permissions ('.$notAsked.' not asked)', $notAsked === 0);
+
+        return $checks;
+    }
+
+    /**
+     * What is still to finish on the record, by recordChecks, in its order.
+     *
+     * @return array<string, string> key => label
+     */
+    public function recordGaps(): array
+    {
+        return collect($this->recordChecks())->reject(fn (array $c) => $c['ok'])->map(fn (array $c) => $c['label'])->all();
     }
 
     /** What a child must have on file before they can be made Active (tester report, Nov 2026). */
@@ -619,6 +813,58 @@ class Child extends Model
             .' fall outside when '.$where.' ('.self::timeLabel($opens).' – '.self::timeLabel($closes).'). Check the times.';
     }
 
+    /** Agreed and scheduled hours a week further apart than this are noted (QA B-10: "more than 2 h a week"). */
+    public const HOURS_GAP = 2;
+
+    /**
+     * The agreed hours a week against the days and times on file, as a
+     * sentence, or null when they are within HOURS_GAP (2 h) of each other or
+     * either is missing (QA round 7, B-10: Ava Cruz, 45 h agreed against
+     * 28.5 h scheduled). Only a note on the record: "Hours not agreed" still
+     * means no days or no times, and this does not change it.
+     */
+    public function hoursGap(): ?string
+    {
+        $agreed = $this->expected_hours_per_week;
+        $scheduled = $this->hoursPerWeek();
+
+        if ($agreed === null || (float) $agreed <= 0 || $scheduled === null || abs((float) $agreed - $scheduled) <= self::HOURS_GAP) {
+            return null;
+        }
+
+        $h = fn (float $n) => rtrim(rtrim(number_format($n, 1), '0'), '.').' h';
+
+        return 'Scheduled '.$h($scheduled).' a week against '.$h((float) $agreed).' agreed — '
+            .$h(abs((float) $agreed - $scheduled)).' '.($scheduled > (float) $agreed ? 'more' : 'less').' than agreed.';
+    }
+
+    /** The form's "agreed with the director" tick for hours outside opening. */
+    public const CONFIRM_HOURS = 'confirm_hours';
+
+    /**
+     * Why a save must stop and ask, or null (QA round 7, B-07).
+     *
+     * Hours outside when the centre or room is open used to be saved and only
+     * then flagged — five Jace Miller records went in at 7:00 AM – 8:00 PM.
+     * Now new hours like that need the director's tick to save. Hours already
+     * on file are left alone: a record that has carried 6:30 AM for months
+     * still saves its other fields without the question.
+     */
+    public static function hoursNeedConfirming(?string $dropOff, ?string $pickUp, ?string $room, ?self $child, bool $confirmed): ?string
+    {
+        $outside = self::hoursOutsideOpening($dropOff, $pickUp, $room);
+        if ($outside === null || $confirmed) {
+            return null;
+        }
+
+        $hm = fn (?string $time) => blank($time) ? null : substr(Carbon::parse($time)->format('H:i'), 0, 5);
+        if ($child && $hm($dropOff) === $hm($child->drop_off_time) && $hm($pickUp) === $hm($child->pick_up_time)) {
+            return null;
+        }
+
+        return str_replace(' Check the times.', '', $outside).' Check the times, or tick “Agreed with the director” to save them.';
+    }
+
     /**
      * Whether the child's week has been agreed: the days they come and the
      * hours of the day, both.
@@ -635,24 +881,12 @@ class Child extends Model
         return $this->scheduleLabel() !== null && (bool) $this->scheduleDays();
     }
 
-    /** How much of the record is filled in, as the header's bar shows it. */
+    /** How much of the record is filled in, as the header's bar shows it: recordChecks, passed over all. */
     public function completeness(): int
     {
-        $checks = [
-            $this->birthDate() !== null,
-            $this->enrolled_on !== null,
-            filled($this->classroom),
-            (bool) $this->scheduleDays(),
-            $this->scheduleLabel() !== null,
-            $this->guardianLink() !== null,
-            $this->hasEmergencyContact(),
-            ! $this->immunizationsDue(),
-            $this->photoConsentOnFile(),
-            // An expired statement is one to renew, not one on file (QA E7).
-            ($medical = $this->document('medical_statement')) !== null && ! ($medical->expires_on && $medical->expires_on->lt(Carbon::today())),
-        ];
+        $checks = $this->recordChecks();
 
-        return (int) round(count(array_filter($checks)) / count($checks) * 100);
+        return (int) floor(collect($checks)->where('ok', true)->count() / count($checks) * 100);
     }
 
     /**
@@ -1307,6 +1541,52 @@ class Child extends Model
             ->withPivot(['relationship', 'is_guardian', 'can_pickup', 'is_emergency', 'priority', 'restriction', 'source'])
             ->withTimestamps();
     }
+
+    /** The family billing account this child is billed on, shared with brothers and sisters. */
+    public function billingAccount()
+    {
+        return $this->belongsTo(BillingAccount::class);
+    }
+
+    /** Who pays, as the Billing card asks it. */
+    public const PAY_TYPES = ['dss' => 'DSS', 'private' => 'Private pay', 'dss_share' => 'DSS + parent share'];
+
+    /**
+     * Who pays: as set on the Billing card, or — for a record from before the
+     * card asked — DSS when a DSS number is on file, private pay otherwise.
+     */
+    public function payType(): string
+    {
+        return array_key_exists((string) $this->pay_type, self::PAY_TYPES) ? $this->pay_type : ($this->isDss() ? 'dss' : 'private');
+    }
+
+    /**
+     * What the family pays each week for this child: the parent share on DSS +
+     * parent share, the full tuition on private pay, nothing on plain DSS (DSS
+     * pays its part per child, by case number, outside this account).
+     */
+    public function familyWeekly(): float
+    {
+        return match ($this->payType()) {
+            'dss_share' => (float) ($this->parent_share ?? 0),
+            'private' => (float) ($this->weekly_tuition ?? 0),
+            default => 0.0,
+        };
+    }
+
+    /** "$25" or "$391.50": money as the Billing card shows it, or null. */
+    public static function money($amount): ?string
+    {
+        if ($amount === null || $amount === '') {
+            return null;
+        }
+        $value = (float) $amount;
+
+        return '$'.(fmod($value, 1.0) === 0.0 ? number_format($value) : number_format($value, 2));
+    }
+
+    /** Where families say they saw the centre, as the Billing card offers it. */
+    public const WHERE_SEEN = ['Facebook', 'Google', 'Sign on building', 'Friend or family', 'DSS', 'Other'];
 
     /** The links themselves, for the queries that are about the ticks. */
     public function personLinks()

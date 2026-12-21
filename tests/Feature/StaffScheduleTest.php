@@ -491,14 +491,22 @@ class StaffScheduleTest extends TestCase
             ->assertSee('Short');
     }
 
-    public function test_a_teacher_can_read_the_roster_and_regenerate_it(): void
+    public function test_a_teacher_can_read_the_roster_but_only_an_admin_regenerates_it(): void
     {
         $emily = $this->teacher('Emily Carter', 'FT', 'Toddler');
+        $admin = $this->admin();
         $this->scheduler->generate(self::WEEK);
+        $before = StaffScheduleWeek::firstWhere('week_start', self::WEEK);
 
         $this->actingAs($emily)->get(route('staff-schedule.index', ['week' => self::WEEK]))->assertOk();
-        $this->actingAs($emily)->post(route('staff-schedule.generate'), ['week' => self::WEEK])->assertRedirect(route('staff-schedule.index', ['week' => self::WEEK, 'mode' => 'teacher']));
-        $this->assertSame($emily->id, StaffScheduleWeek::firstWhere('week_start', self::WEEK)->generated_by);
+
+        // Rebuilding the week is the director's, like publishing (QA, 17 Dec
+        // 2026): the button only shows to an admin, and the server agrees.
+        $this->actingAs($emily)->post(route('staff-schedule.generate'), ['week' => self::WEEK])->assertForbidden();
+        $this->assertSame($before->generated_by, $before->fresh()->generated_by);
+
+        $this->actingAs($admin)->post(route('staff-schedule.generate'), ['week' => self::WEEK])->assertRedirect(route('staff-schedule.index', ['week' => self::WEEK, 'mode' => 'teacher']));
+        $this->assertSame($admin->id, StaffScheduleWeek::firstWhere('week_start', self::WEEK)->generated_by);
     }
 
     public function test_generating_asks_in_the_apps_own_dialog_not_the_browsers(): void

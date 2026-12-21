@@ -6,7 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Forgot password | Daycare Management</title>
+    <title>Forgot password · {{ $appName }}</title>
     @include('layouts.favicon')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -14,7 +14,7 @@
 <body class="min-h-screen bg-indigo-400 text-slate-800">
 <main class="grid min-h-screen place-items-center p-5">
     <section class="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl sm:p-10">
-        <p class="text-sm font-semibold uppercase tracking-widest text-indigo-700">Daycare Management</p>
+        <p class="text-sm font-semibold uppercase tracking-widest text-indigo-700">{{ $appName }}</p>
         <h1 class="mt-2 text-3xl font-bold text-slate-900">Forgot your password?</h1>
         <p class="mt-2 text-slate-500">Type the email you sign in with. We’ll send you a link to choose a new password.</p>
 

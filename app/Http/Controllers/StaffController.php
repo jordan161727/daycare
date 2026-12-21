@@ -4,13 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\LoginEvent;
 use App\Models\StaffRule;
+use App\Models\StaffScheduleWeek;
 use App\Models\StaffShift;
 use App\Models\StaffTimeOff;
 use App\Models\TimesheetPeriod;
 use App\Models\User;
 use App\Services\ClassroomAssignment;
+use App\Services\LoginTypes;
 use App\Services\PaidHours;
-use App\Services\StaffSchedule;
 use App\Services\TimeClock;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -18,7 +19,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -34,7 +34,7 @@ use Illuminate\Validation\ValidationException;
  */
 class StaffController extends Controller
 {
-    public const TABS = ['details', 'rules', 'attendance', 'off'];
+    public const TABS = ['details', 'rules', 'attendance', 'off', 'access'];
 
     public function __construct(private TimeClock $clock) {}
 
@@ -84,8 +84,30 @@ class StaffController extends Controller
             'emergency_contact' => ['nullable', 'string', 'max:255'],
             'emergency_phone' => ['nullable', 'string', 'max:40'],
             'transport' => ['nullable', 'string', 'max:255'],
-            'employment' => ['nullable', Rule::in(StaffRule::EMPLOYMENT)],
+            'employment' => ['nullable', Rule::in(StaffRule::EMPLOYMENT), function ($attribute, $value, $fail) use ($request, $staff) {
+                // Inactive signs them out at once (QA, 22 Dec 2026): not yourself.
+                if ($value === 'INACTIVE' && $staff->is($request->user())) {
+                    $fail('You can’t make your own account inactive — it would sign you out. Ask another director.');
+                }
+            }],
             'job_role' => ['nullable', Rule::in(User::JOB_ROLES)],
+            // What they sign in as (LoginTypes). Director makes an admin, so
+            // only the owner may choose it — refused before anything is saved.
+            // The other workspaces they may pick at sign-in (App\Services\StaffRoles).
+            // Chores, Kitchen, Director (App\Services\StaffRoles::WORKSPACES);
+            // Director only from the director — refused before anything is saved.
+            'allowed_roles' => ['nullable', 'array'],
+            'allowed_roles.*' => [Rule::in(\App\Services\StaffRoles::WORKSPACES), function ($attribute, $value, $fail) use ($request) {
+                if ($value === 'director' && $request->boolean('director_shown') && ! LoginTypes::canGrantDirector($request->user())) {
+                    $fail('Only the director can give someone a Director login.');
+                }
+            }],
+            'classroom_teacher' => ['nullable', 'boolean'],
+            'login_type' => ['nullable', Rule::in(LoginTypes::options()), function ($attribute, $value, $fail) use ($request) {
+                if ($value === 'director' && ! LoginTypes::canGrantDirector($request->user())) {
+                    $fail('Only the director can give someone a Director login.');
+                }
+            }],
             'classroom' => ['nullable', Rule::in(ClassroomAssignment::rooms())],
             'start_date' => ['nullable', 'date'],
             'aspire_id' => ['nullable', 'string', 'max:40'],
@@ -112,6 +134,10 @@ class StaffController extends Controller
             unset($data['pay_rate'], $data['direct_deposit']);
         }
 
+        $loginType = $data['login_type'] ?? null;
+        unset($data['login_type'], $data['allowed_roles'], $data['classroom_teacher']);
+
+        $wasInactive = $staff->employment === 'INACTIVE';
         $staff->fill($data);
 
         // Pay access is a permission the owner grants here (gate 'grant-pay').
@@ -120,9 +146,30 @@ class StaffController extends Controller
             $staff->forceFill(['can_view_pay' => $staff->isAdmin() && $request->boolean('can_view_pay')]);
         }
 
-        $staff->save();
+        // The job and the login are separate (QA B-34): the job saved here is
+        // never rewritten by the login, nor the login by the job. A refused
+        // login change undoes the whole save, so nothing is half-written.
+        \Illuminate\Support\Facades\DB::transaction(function () use ($staff, $loginType, $request) {
+            $staff->save();
+            \App\Services\StaffRoles::applyForm($staff, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+        });
 
-        return redirect()->route('staff.show', [$staff, 'tab' => 'details'])->with('success', $staff->firstName().'’s details saved.');
+        // Made Inactive (QA, 22 Dec 2026): every open session ends now, and a
+        // remember-me cookie stops working; SignOutInactiveStaff catches the
+        // rest on their next click. Active again: they sign in as before.
+        if (! $wasInactive && $staff->employment === 'INACTIVE') {
+            $staff->setRememberToken(\Illuminate\Support\Str::random(60));
+            $staff->save();
+            $staff->endSessions();
+        }
+
+        // Took away their own admin access: this page is a director's, so not
+        // back here but to the home of the role they still have.
+        if ($staff->is($request->user()) && ! $staff->fresh()->isAdminAccount()) {
+            return \App\Services\StaffRoles::afterOwnAdminRemoved($request);
+        }
+
+        return redirect()->route('staff.show', [$staff, 'tab' => 'details'])->with('success', $staff->name.'’s details saved.');
     }
 
     /**
@@ -130,15 +177,15 @@ class StaffController extends Controller
      * way it was before the emailed temporary password, which is off at
      * Jordan's request (4 Nov 2026). The old one stops working at once, and
      * nothing is mailed. Same rule as every other password form
-     * (Password::defaults(), AppServiceProvider), typed twice.
+     * (App\Support\NewPassword), typed twice.
      */
     public function setPassword(Request $request, User $staff)
     {
         abort_unless(in_array($staff->role, ['teacher', 'admin'], true), 404);
 
         $data = $request->validate([
-            'password' => ['required', 'string', Password::defaults(), 'confirmed'],
-        ]);
+            'password' => \App\Support\NewPassword::rules($staff),
+        ], \App\Support\NewPassword::messages());
 
         $staff->forceFill([
             'password' => Hash::make($data['password']),
@@ -157,7 +204,7 @@ class StaffController extends Controller
         ]), null, false);
 
         return redirect()->route('staff.show', [$staff, 'tab' => 'details'])
-            ->with('success', $staff->firstName().'’s password has been set. Give it to them in person.');
+            ->with('success', $staff->name.'’s password has been set. Give it to them in person.');
     }
 
     /** The Attendance tab's rows as a spreadsheet. */
@@ -206,15 +253,23 @@ class StaffController extends Controller
 
     private function page(Request $request, ?User $selected)
     {
-        $tab = $request->input('tab', 'details');
-        abort_unless(in_array($tab, self::TABS, true), 404);
+        // An unknown tab opens Details rather than a 404 (QA, 22 Dec 2026), as
+        // does Access while permissions are switched off.
+        $tab = (string) $request->input('tab', 'details');
+        if (! in_array($tab, self::TABS, true) || ($tab === 'access' && ! \App\Services\Permissions::enabled())) {
+            $tab = 'details';
+        }
 
         $people = $this->people();
         $statuses = $this->statusesFor($people);
 
         $data = [
             'people' => $people->filter(fn (User $u) => ! $u->isOffSchedule())->values(),
-            'offSchedule' => $people->filter(fn (User $u) => $u->isOffSchedule())->values(),
+            // Administrator accounts in a section of their own (Jordan, 22 Dec
+            // 2026), so the office can find them to set their kiosk PIN; they
+            // used to sit in the small grey list below.
+            'admins' => $people->filter(fn (User $u) => $u->isAdminAccount() && $u->employment !== 'INACTIVE')->values(),
+            'offSchedule' => $people->filter(fn (User $u) => $u->isOffSchedule() && ! ($u->isAdminAccount() && $u->employment !== 'INACTIVE'))->values(),
             'statuses' => $statuses,
             'selected' => $selected,
             'tab' => $tab,
@@ -234,11 +289,25 @@ class StaffController extends Controller
             'clockTimes' => $this->clockTimes(),
             'cardReady' => StaffCardController::pendingFor($selected),
             'lastSignIn' => LoginEvent::where('user_id', $selected->id)->where('outcome', LoginEvent::SUCCESS)->latest('created_at')->value('created_at'),
+            // Admin access given or taken away, newest first (B-34 follow-up).
+            'accessChanges' => LoginEvent::with('by')->where('user_id', $selected->id)->whereIn('outcome', LoginEvent::ACCESS_CHANGES)->latest('created_at')->latest('id')->take(10)->get(),
             'attendance' => $tab === 'attendance' ? $this->attendance($selected, $request) : null,
             'timeOff' => $tab === 'off' ? $this->timeOff($selected) : null,
+            // Permissions (Dec 2026): the Access tab.
+            'access' => $tab === 'access' ? $this->access($selected, $request) : null,
         ];
 
         return view('staff.index', $data);
+    }
+
+    /**
+     * The Access tab: every permission, what each of this person's roles
+     * gives, and their own changes. Director is everything, so only the
+     * other roles are listed.
+     */
+    private function access(User $staff, Request $request): array
+    {
+        return \App\Services\Permissions::accessFor($staff, $request->user());
     }
 
     /** Everybody on the team, the teachers first and the office after. */
@@ -495,36 +564,43 @@ class StaffController extends Controller
     }
 
     /**
-     * The shift a person has on a date: the one the Schedule gave them, or,
-     * when that week is not built yet, what their rules would give them.
+     * What the Schedule says about a person on a date, and which schedule
+     * said it.
      *
-     * @return array{start:int,end:int,room:?string}|null
+     *   null                       the week has no schedule at all — nothing
+     *                              to compare with, so no line is shown
+     *   ['start' => null, …]       the week is scheduled and they have no
+     *                              shift that day
+     *   ['start' => int, …]        their shift that day
+     *
+     * 'schedule' names the source: "draft schedule" (generated, not yet
+     * published), "published schedule", or "schedule entered by hand" for a week
+     * with shifts but no generated roster.
+     *
+     * Only ever the real Schedule. It used to fall back to what the
+     * person's rules would give them, which invented a shift for someone
+     * who was off all week (QA round 5, B-27: "Scheduled 7:30–8:30 AM in
+     * Infant" for Teacher Tess, off every day of a draft week — live()
+     * leaves drafts out, so the draft's "off" was never seen).
+     *
+     * @return array{start:?int,end:?int,room:?string,schedule:string}|null
      */
     private function shiftOn(User $staff, Carbon $date): ?array
     {
-        $shift = StaffShift::live()->where('user_id', $staff->id)->whereDate('shift_date', $date->toDateString())->orderBy('starts_at')->first();
+        $weekStart = StaffScheduleWeek::startOf($date);
+        $week = StaffScheduleWeek::whereDate('week_start', $weekStart)->first();
+        $generated = $week !== null && $week->generated_at !== null;
 
-        if ($shift) {
-            return ['start' => $shift->starts_at, 'end' => $shift->ends_at, 'room' => $shift->classroom];
-        }
-
-        if ($staff->isOffSchedule() || ! in_array(strtoupper($date->format('D')), config('daycare.days'), true)) {
+        if (! $generated && ! StaffShift::whereDate('week_start', $weekStart)->exists()) {
             return null;
         }
 
-        $staff->loadMissing('staffRules');
-        $window = app(StaffSchedule::class)->windowFor($staff, strtoupper($date->format('D')));
+        $schedule = ! $generated ? 'schedule entered by hand' : ($week->published_at === null ? 'draft schedule' : 'published schedule');
+        $shift = StaffShift::where('user_id', $staff->id)->whereDate('shift_date', $date->toDateString())->orderBy('starts_at')->first();
 
-        if ($window === null) {
-            return null;
-        }
-
-        // The window is when they could work; the shift is what they are
-        // owed of it, from the start.
-        $daily = (int) round($staff->weeklyHours() * 60 / max(1, count(config('daycare.days'))));
-        $end = $window['fixed'] ? $window['end'] : min($window['end'], $window['start'] + max(60, $daily));
-
-        return ['start' => $window['start'], 'end' => $end, 'room' => $staff->classroom];
+        return $shift
+            ? ['start' => $shift->starts_at, 'end' => $shift->ends_at, 'room' => $shift->classroom, 'schedule' => $schedule]
+            : ['start' => null, 'end' => null, 'room' => null, 'schedule' => $schedule];
     }
 
     private function timeOffData(Request $request): array
@@ -538,6 +614,9 @@ class StaffController extends Controller
             'reason' => ['required', Rule::in(array_keys(StaffTimeOff::REASONS))],
             'paid' => ['nullable', 'boolean'],
             'note' => ['nullable', 'string', 'max:500'],
+        ], [
+            // Not the framework's "must be a date after or equal to date" (QA, 22 Dec 2026).
+            'until.after_or_equal' => 'The last day has to be on or after the first day.',
         ]);
 
         $kind = $data['kind'];

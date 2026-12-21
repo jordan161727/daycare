@@ -73,6 +73,7 @@ class MailtrapMailer implements Mailer
         string $text,
         string $category,
         array $inline = [],
+        array $cc = [],
     ): void {
         $recipient = ['email' => $to];
 
@@ -88,6 +89,10 @@ class MailtrapMailer implements Mailer
             'text' => $text,
             'category' => $category,
         ];
+
+        if ($cc !== []) {
+            $payload['cc'] = array_map(fn (string $address) => ['email' => $address], array_values($cc));
+        }
 
         // Inline, not linked: a picture on our own server is one the mail
         // client blocks by default and one a local copy cannot serve at all.

@@ -9,10 +9,16 @@
     <meta name="centre-timezone" content="{{ \App\Services\CentreSettings::timezone() }}">
     <meta name="centre-today" content="{{ \App\Services\CentreSettings::today() }}">
     <script>{!! file_get_contents(resource_path('js/centre-today.js')) !!}</script>
+    {{-- Every open screen keeps up with the others: see resources/js/live-sync.js. --}}
+    <meta name="live-sync-version" content="{{ \App\Services\LiveSync::version() }}" data-url="{{ route('live-sync.version') }}">
+    @stack('live-sync')
+    {{-- A child just saved: the Add child draft kept on this device is done with (children.partials.draft-script). --}}
+    @if(session('child_draft_saved') && auth()->check())<script data-draft-cleared>try { localStorage.removeItem(@js('children.create.draft.'.auth()->id())); } catch (e) {}</script>@endif
+    {{-- Its comments stay in the file, not in every page. --}}
+    <script>{!! preg_replace(['#/\*.*?\*/#s', '#^\s*//.*$#m'], '', file_get_contents(resource_path('js/live-sync.js'))) !!}</script>
 
-    <title>
-        @yield('title', 'AngelNest')
-    </title>
+    {{-- Every page: "Its name · AngelNest" (QA, 15 Dec 2026). --}}
+    <title>@hasSection('title')@yield('title') · {{ $appName }}@else{{ $appName }}@endif</title>
 
     @include('layouts.favicon')
 
@@ -22,6 +28,10 @@
 </head>
 
 <body class="bg-slate-50 text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-100" x-data="appShell" @keydown.escape.window="closeMenu()" @keydown.tab.window="trapMenuFocus($event)" :class="{ 'overflow-hidden': mobileOpen }">
+{{-- A form sent back with errors holds answers that were never saved, and a
+     reload would ask for the page again without them. Live sync shows its
+     bar instead of reloading a page with this on it. --}}
+@if($errors->any())<span data-live-sync-busy hidden></span>@endif
 
 <div class="min-h-screen desktop:flex">
 

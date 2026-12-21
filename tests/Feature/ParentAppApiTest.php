@@ -151,7 +151,7 @@ class ParentAppApiTest extends TestCase
     public function test_ping_says_whether_the_server_answers_and_who_is_signed_in(): void
     {
         $this->getJson('/api/parent/ping')->assertOk()
-            ->assertJson(['connected' => true, 'signed_in' => false, 'parent' => null]);
+            ->assertJson(['connected' => true, 'signed_in' => false, 'parent' => null, 'office_line' => config('daycare.messages.office_line')]);
 
         $token = $this->signIn();
         $this->app['auth']->forgetGuards();
@@ -301,6 +301,23 @@ class ParentAppApiTest extends TestCase
         $this->withToken($token)->postJson("/api/parent/threads/{$thread->id}/messages", ['media' => [['path' => 'messages/media/someone-else.jpg', 'kind' => 'photo']]])
             ->assertStatus(422)->assertJsonValidationErrors('media.0.path');
         $this->withToken($token)->postJson("/api/parent/threads/{$thread->id}/messages", [])->assertStatus(422);
+
+        // Climbing out of their own folder is refused, however it is spelt.
+        $own = 'messages/media/parent-'.$this->kate->id.'/';
+        foreach (['../../../.env', '../parent-999/x.jpg', '..\\..\\x.jpg', 'sub/x.jpg', './x.jpg'] as $tail) {
+            $this->withToken($token)->postJson("/api/parent/threads/{$thread->id}/messages", ['media' => [['path' => $own.$tail, 'kind' => 'photo']]])
+                ->assertStatus(422)->assertJsonValidationErrors('media.0.path');
+        }
+    }
+
+    public function test_a_signed_media_link_never_climbs_out_of_the_media_folder(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Storage::disk('local')->put('secret.txt', 'private');
+        \Illuminate\Support\Facades\Storage::disk('local')->put('messages/media/ok.jpg', 'photo');
+
+        $this->get(app(Messaging::class)->mediaUrl('messages/media/ok.jpg'))->assertOk();
+        $this->get(app(Messaging::class)->mediaUrl('messages/media/../secret.txt'))->assertNotFound();
     }
 
     public function test_withdrawing_the_child_or_unticking_texts_closes_the_app_at_once(): void
@@ -355,7 +372,10 @@ class ParentAppApiTest extends TestCase
         $token = $this->signIn();
         $this->withToken($token)->postJson('/api/parent/devices', ['push_token' => 'ExponentPushToken[shared]'])->assertCreated();
 
-        $dan = $this->parentOf($this->mia, 'Dan Testwell', '585 555 0135');
+        // A parent of another child — one parent a child uses the app (24 Nov 2026),
+        // so Mia's second parent could not sign in at all.
+        $leo = Child::create(['lan' => '10099', 'status' => 'Active', 'first_name' => 'Leo', 'last_name' => 'Testwell', 'classroom' => 'Toddler']);
+        $dan = $this->parentOf($leo, 'Dan Testwell', '585 555 0135');
         // One app serves every request in a test, and the guard keeps the
         // last parent it resolved; a real request always starts fresh.
         $danToken = $this->signIn('5855550135');

@@ -55,6 +55,13 @@ window.refreshCsrfToken = refreshCsrfToken;
  * POST JSON with the live token, retrying once on a 419 so a tab that went
  * stale recovers by itself instead of showing the teacher a failure.
  */
+// A one-time key for one send (15 Dec 2026): the server runs a key once, so a
+// double click or a retried request can't send the same message twice. Keep
+// it for one draft; take a new one after the send goes through. See SendOnce.
+window.sendKey = () => (window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+
 window.postJson = async (url, body) => {
     const send = () => fetch(url, {
         method: 'POST',

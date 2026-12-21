@@ -4,12 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Sign in | Daycare Attendance</title>
+    <title>Sign in · {{ $appName }}</title>
     @include('layouts.favicon')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body x-data="appShell" class="min-h-screen bg-[#f5f7fc] text-slate-800 dark:bg-night-950 dark:text-slate-100">
+<x-old-browser-banner />
+@if(session('signed_out'))
+{{-- Signed out: every Add child draft kept on this device goes with the session (children.partials.draft-script). --}}
+<script data-drafts-wiped>try { for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf('children.create.draft.') === 0) localStorage.removeItem(k); } } catch (e) {}</script>
+@endif
     {{-- Two columns on a laptop, one on anything smaller. The picture is the
          half that goes: on a phone the form fills the screen, and the brand row
          above it carries the mark the panel would have shown. --}}
@@ -58,7 +63,7 @@
                     ];
                 @endphp
 
-                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-white/80">Daycare Attendance</p>
+                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-white/80">{{ $appName }}</p>
                 <h2 class="mt-4 text-[40px] font-extrabold leading-[1.08] text-white xl:text-[52px]">Little arrivals. Big peace of mind.</h2>
                 {{-- Set larger than an ordinary paragraph: it is the only line under the
                      headline now, and at 17px a short one reads as a caption
@@ -103,7 +108,7 @@
                      width="531" height="228" class="auth-rise mx-auto mb-8 h-12 w-auto lg:h-14">
 
                 <div class="auth-rise flex items-center justify-between gap-4">
-                    <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">Daycare Attendance</p>
+                    <p class="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">{{ $appName }}</p>
                     <button type="button" @click="dark = !dark" class="rounded-xl p-2 text-slate-500 transition hover:bg-slate-200 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white" :aria-label="dark ? 'Use light mode' : 'Use dark mode'">
                         <svg x-show="!dark" class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.36-6.36l-.7.7M6.34 17.66l-.7.7m12.72 0l-.7-.7M6.34 6.34l-.7-.7M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                         <svg x-show="dark" x-cloak class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12.8A9 9 0 1111.2 3 7 7 0 0021 12.8z"/></svg>

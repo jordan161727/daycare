@@ -174,6 +174,22 @@ class ChildrenListPhaseTwoTest extends TestCase
 
         if ($photo) {
             ChildDocument::create(['child_id' => $child->id, 'kind' => 'photo_consent', 'name' => 'Photo consent']);
+            // Consent is the form and a Yes to Photos (QA, Dec 2026).
+        }
+
+        // The rest of what the one completeness check asks (Child::recordChecks,
+        // QA Dec 2026): every document, a home address, a licence for whoever
+        // collects, and every permission answered.
+        $child->forceFill(['address' => '12 Elm St', 'permissions' => collect(Child::PERMISSIONS)->map(fn () => ['answer' => 'yes'])->all()])->save();
+        foreach (array_keys(Child::DOCUMENT_KINDS) as $kind) {
+            if (! in_array($kind, ['photo_consent', 'allergy_care_plan'], true)) {
+                ChildDocument::create(['child_id' => $child->id, 'kind' => $kind, 'name' => $kind]);
+            }
+        }
+        \App\Models\Person::whereIn('id', $child->personLinks()->pluck('person_id'))->update(['drivers_license' => 'D123']);
+        if (! $photo) {
+            // No photo consent: the family said No to Photos.
+            $child->forceFill(['permissions' => collect(Child::PERMISSIONS)->map(fn ($label, $key) => ['answer' => $key === 'photos' ? 'no' : 'yes'])->all()])->save();
         }
 
         return $child;

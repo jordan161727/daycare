@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\PairsStaffDevice;
 use App\Models\StaffDevice;
 use App\Models\User;
+use App\Services\KioskGuessLimit;
 use App\Services\StaffKiosk;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -91,7 +92,7 @@ class StaffClockController extends Controller
      * by mistake — and the same check runs again on the way in, because the
      * screen may have been read a minute ago by somebody else.
      */
-    public function identify(Request $request)
+    public function identify(Request $request, KioskGuessLimit $guesses)
     {
         abort_unless(config('daycare.kiosk.enabled'), 404);
 
@@ -102,13 +103,27 @@ class StaffClockController extends Controller
             'pin' => ['nullable', 'digits:'.(int) config('kiosk.pin_length')],
         ]);
 
-        if ($this->pairedDevice($request) === null) {
+        $device = $this->pairedDevice($request);
+
+        if ($device === null) {
             return response()->json(['status' => 'unpaired'], 200);
+        }
+
+        // Too many wrong cards or PINs here lately: not even looked up.
+        if ($guesses->blocked($request, $device)) {
+            $this->kiosk->recordBlocked($data['card'] ?? null);
+
+            return $guesses->response();
         }
 
         $found = $this->kiosk->identify($data['card'] ?? null, $data['pin'] ?? null);
 
         if ($found['status'] !== 'ok') {
+            // A right PIN on an inactive account is not a guess: not counted.
+            if ($found['status'] !== 'inactive') {
+                $guesses->fail($request, $device);
+            }
+
             return response()->json(['status' => $found['status']], 200);
         }
 
@@ -146,6 +161,10 @@ class StaffClockController extends Controller
             'ticket' => ['required', 'string'],
             'action' => ['required', 'string', 'max:40'],
             'room' => ['nullable', 'string', 'max:60'],
+            // Kitchen or Chores for today, from the clock-in screen (Dec 2026).
+            'workspace' => ['nullable', 'string', 'max:20'],
+            // Kitchen, Chores or Admin from the picker (22 Dec 2026).
+            'place' => ['nullable', 'string', 'in:'.implode(',', array_keys(\App\Models\StaffRoomCheckin::AREAS))],
         ]);
 
         $device = $this->pairedDevice($request);
@@ -175,6 +194,11 @@ class StaffClockController extends Controller
             return response()->json(['status' => 'expired'], 200);
         }
 
+        // Made inactive between the scan and the press: no punch (QA B-26).
+        if (! $user->canClockIn()) {
+            return response()->json(['status' => 'inactive'], 200);
+        }
+
         $result = $this->kiosk->punch(
             user: $user,
             action: $data['action'],
@@ -182,6 +206,8 @@ class StaffClockController extends Controller
             device: $device,
             ip: $request->ip(),
             room: $data['room'] ?? null,
+            workspace: $data['workspace'] ?? null,
+            place: $data['place'] ?? null,
         );
 
         // One press per card presented: the ticket is spent whether the punch
@@ -203,6 +229,7 @@ class StaffClockController extends Controller
             'room' => $result['room'],
             'placed' => $result['placed'],
             'warning' => $result['warning'],
+            'workspace' => $result['workspace'] ?? null,
             'staff' => $this->kiosk->screenFor($user),
         ]);
     }

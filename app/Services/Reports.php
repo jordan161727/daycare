@@ -63,17 +63,20 @@ class Reports
 
         $records = Attendance::whereBetween('attendance_date', [$start->toDateString(), $end->toDateString()])
             ->whereIn('child_id', $children->pluck('id'))
+            ->with('returns')
             ->get()
             ->groupBy([fn ($a) => $a->child_id, fn ($a) => $a->attendance_date->toDateString()]);
         $marks = DssDayMark::whereBetween('marked_on', [$start->toDateString(), $end->toDateString()])
             ->whereIn('child_id', $children->pluck('id'))->get()
             ->keyBy(fn ($m) => $m->child_id.'|'.$m->marked_on->toDateString());
+        // Days changed by hand on the register win, as there (QA, 15 Dec 2026).
+        $handBooked = \App\Models\ScheduleSlot::overridesBetween($children->pluck('id'), $start->toDateString(), $end->toDateString());
 
         $byRoom = $children->groupBy(fn (Child $c) => $c->classroom ?: 'Unassigned');
         $rooms = collect(self::ROOM_ORDER)->intersect($byRoom->keys())->merge($byRoom->keys()->diff(self::ROOM_ORDER)->sort())->values();
 
         $rows = [];
-        $csv = [['Room', 'Last name', 'First name', 'Date', 'Status', 'In', 'Out', 'Hours']];
+        $csv = [['Room', 'Last name', 'First name', 'Date', 'Status', 'In', 'Out', 'Hours', 'Visits']];
         $totP = 0;
         $totA = 0;
         $totCheck = 0;
@@ -94,13 +97,13 @@ class Reports
                     $iso = $day['date'];
                     $onDay = $records[$child->id][$iso] ?? collect();
                     $mark = $marks->get($child->id.'|'.$iso);
-                    $scheduled = in_array($day['dow'], $booked, true) && $child->isEnrolledOn($iso);
+                    $scheduled = ($handBooked[$child->id.'|'.$iso] ?? in_array($day['dow'], $booked, true)) && $child->isEnrolledOn($iso);
                     $date = Carbon::parse($iso)->format('n/j/Y');
 
                     if (isset($closed[$iso])) {
                         $cells[] = ['cls' => 'closed', 'a' => '', 'b' => ''];
                     } elseif ($onDay->isNotEmpty() && $onDay->first(fn ($x) => $x->signed_in_at) ) {
-                        [$in, $out, $m] = $this->firstLast($onDay);
+                        [$in, $out, $m, $visits] = $this->firstLast($onDay);
                         $p++;
                         $mins += $m;
                         // A day gone by with a sign-in never signed out (QA #5):
@@ -109,22 +112,24 @@ class Reports
                         if ($noOut) {
                             $totNoOut++;
                         }
-                        $csv[] = [$r, $child->last_name, $child->first_name, $date, $noOut ? 'Present - no sign-out' : 'Present', $in, $noOut ? '' : ($out ?? ''), $m ? number_format($m / 60, 2) : ''];
+                        $csv[] = [$r, $child->last_name, $child->first_name, $date, $noOut ? 'Present - no sign-out' : 'Present', $in, $noOut ? '' : ($out ?? ''), $m ? number_format($m / 60, 2) : '', $visits ?? ''];
                         // Signed in today and not out yet reads as here, not as
                         // a dash that looks like a missing time (QA #12).
                         $cells[] = $mode === 'marks'
                             ? ['cls' => 'pr ck'.($noOut ? ' noout' : ''), 'a' => '✓', 'b' => $noOut ? 'no out' : '']
-                            : ['cls' => 'pr'.($noOut ? ' noout' : ''), 'a' => $in, 'b' => $noOut ? 'no out' : ($out ?? ($iso === $today ? 'here' : '—'))];
+                            : ['cls' => 'pr'.($noOut ? ' noout' : '').($visits ? ' mv' : ''), 'a' => $in, 'b' => $noOut ? 'no out' : ($out ?? ($iso === $today ? 'here' : '—'))];
+                        // More than one visit: each one, and the time really here (QA, 15 Dec 2026).
+                        $cells[array_key_last($cells)]['t'] = $visits ? $visits.' · '.$this->hm($m) : '';
                     } elseif (isset($unrecorded[$iso]) && $scheduled && $mark === null) {
                         // Nobody in the centre was signed in that day: a day to
                         // check — a closure not entered, or sign-ins never saved
                         // — not an absence for every child booked (QA #3).
                         $totCheck++;
-                        $csv[] = [$r, $child->last_name, $child->first_name, $date, 'No sign-ins - check', '', '', ''];
+                        $csv[] = [$r, $child->last_name, $child->first_name, $date, 'No sign-ins - check', '', '', '', ''];
                         $cells[] = ['cls' => 'nd', 'a' => '?', 'b' => ''];
                     } elseif ($iso <= $today && ($mark?->mark === DssDayMark::ABSENT || ($scheduled && $iso < $today && $mark?->mark !== DssDayMark::NONE))) {
                         $a++;
-                        $csv[] = [$r, $child->last_name, $child->first_name, $date, 'Absent', '', '', ''];
+                        $csv[] = [$r, $child->last_name, $child->first_name, $date, 'Absent', '', '', '', ''];
                         $cells[] = ['cls' => 'ab', 'a' => 'A', 'b' => ''];
                     } else {
                         $cells[] = ['cls' => '', 'a' => '', 'b' => ''];
@@ -151,15 +156,23 @@ class Reports
         ];
     }
 
-    /** First in and last out across the day's sessions, and the minutes between each pair. */
+    /**
+     * First in and last out across the day's sessions, the minutes actually
+     * present — each visit added up, trips out left out, as the check-in card
+     * and DSS count them — and the visits themselves when there was more than one.
+     */
     private function firstLast(Collection $onDay): array
     {
         $rows = $onDay->filter(fn ($x) => $x->signed_in_at)->sortBy(fn ($x) => $x->signed_in_at->timestamp);
         $first = $rows->first();
         $last = $rows->filter(fn ($x) => $x->signed_out_at)->sortBy(fn ($x) => $x->signed_out_at->timestamp)->last();
-        $mins = (int) $rows->sum(fn ($x) => $x->signed_out_at ? $x->signed_in_at->diffInMinutes($x->signed_out_at) : 0);
+        $mins = (int) $rows->sum(fn ($x) => $x->minutesPresent());
+        $visits = $rows->flatMap(fn ($x) => $x->visits())->values();
+        $list = $visits->count() > 1
+            ? $visits->map(fn ($v) => $this->clock($v[0]).'–'.($v[1] ? $this->clock($v[1]) : '…'))->implode(', ')
+            : null;
 
-        return [$this->clock($first->signed_in_at), $last ? $this->clock($last->signed_out_at) : null, $mins];
+        return [$this->clock($first->signed_in_at), $last ? $this->clock($last->signed_out_at) : null, $mins, $list];
     }
 
     /* ---------------------------------------------------------------
@@ -355,6 +368,7 @@ class Reports
         $marks = DssDayMark::whereBetween('marked_on', [$start->toDateString(), $end->toDateString()])
             ->whereIn('child_id', $children->pluck('id'))->get()
             ->keyBy(fn ($m) => $m->child_id.'|'.$m->marked_on->toDateString());
+        $handBooked = \App\Models\ScheduleSlot::overridesBetween($children->pluck('id'), $start->toDateString(), $end->toDateString());
 
         $rows = [];
         $csv = [array_merge(['#', 'Last Name, First Name'], array_map(fn ($c) => $month.'/'.Carbon::parse($c['date'])->day, array_filter($cols, fn ($c) => $c['in'])), ['Total Days Absent', 'Notes'])];
@@ -384,7 +398,7 @@ class Reports
                         // Nothing yet: not an absence until the day is over.
                     } elseif ($mark?->mark === DssDayMark::ABSENT) {
                         $v = 'A';
-                    } elseif (in_array(Carbon::parse($iso)->dayOfWeekIso, $booked, true) && $mark?->mark !== DssDayMark::NONE) {
+                    } elseif (($handBooked[$child->id.'|'.$iso] ?? in_array(Carbon::parse($iso)->dayOfWeekIso, $booked, true)) && $mark?->mark !== DssDayMark::NONE) {
                         $v = 'A';
                         $missing++;
                     }
@@ -490,6 +504,12 @@ class Reports
 
     public static function csv(array $rows): string
     {
+        // Every row as wide as the header (QA round 5, B-24: Absent and
+        // "No sign-ins - check" rows had 8 cells under a 9-column header,
+        // which a strict importer reads as a broken file).
+        $width = count($rows[0] ?? []);
+        $rows = array_map(fn (array $cells) => array_pad(array_values($cells), $width, ''), $rows);
+
         $line = fn (array $cells) => implode(',', array_map(fn ($v) => preg_match('/[",\n]/', (string) $v) ? '"'.str_replace('"', '""', (string) $v).'"' : (string) $v, $cells));
 
         return implode("\n", array_map($line, $rows))."\n";

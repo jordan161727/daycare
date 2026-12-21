@@ -271,6 +271,17 @@
         </div>
 
         <p x-show="createError" x-cloak class="mt-2 text-[11px] font-semibold text-rose-600" x-text="createError"></p>
+        {{-- Already on file (QA, 15 Dec 2026): nothing is saved until one of these is pressed. --}}
+        <div x-show="match" x-cloak role="alert" data-person-match class="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+            <p class="font-semibold" x-text="match && match.message"></p>
+            <p x-show="match && match.match.children.length" x-text="match && (match.match.name + ' · ' + (match.match.cell || 'no mobile') + ' · on ' + match.match.children.join(', ') + '’s record')"></p>
+            <div class="mt-2 flex flex-wrap gap-2">
+                <button type="button" class="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white" x-show="match && ! match.match.already_linked" @click="linkMatch()" data-link-match x-text="match && ('Link ' + match.match.name + ' instead')"></button>
+                <button type="button" class="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold" x-show="match && match.can_create_anyway" @click="match = null; createPerson(true)" data-create-anyway>Create a new person anyway</button>
+                <button type="button" class="rounded-lg px-3 py-1.5 font-semibold" @click="match = null" x-text="match && match.reason === 'cell' ? 'Use a different number' : 'Cancel'"></button>
+            </div>
+            <p class="mt-1" x-show="match && ! match.match.already_linked">Linking adds them with no Pick-up and no Emergency — tick those in the list if they apply.</p>
+        </div>
     </section>
 
     @include('children.partials.person-drawer')

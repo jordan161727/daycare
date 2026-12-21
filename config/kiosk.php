@@ -54,6 +54,13 @@ return [
 
     'setup_max_attempts' => 5,
 
+    // Wrong cards or PINs at the clock and the room tablets: this many in
+    // guess_decay_minutes and the screen stops checking for that long. See
+    // App\Services\KioskGuessLimit.
+    'guess_max_attempts' => 5,
+
+    'guess_decay_minutes' => 5,
+
     'setup_decay_minutes' => 10,
 
 ];

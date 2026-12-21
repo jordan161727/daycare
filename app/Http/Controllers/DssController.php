@@ -6,6 +6,7 @@ use App\Models\Child;
 use App\Services\ClassroomAssignment;
 use App\Services\DssAttendance;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 
@@ -54,27 +55,49 @@ class DssController extends Controller
             'ops.*.child_id' => ['required', 'integer'],
             'ops.*.date' => ['required', 'date_format:Y-m-d'],
             'ops.*.state' => ['required', 'array'],
-            'ops.*.state.st' => ['required', Rule::in(['pres', 'abs', 'none', 'clear'])],
+            'ops.*.state.st' => ['required', Rule::in(['pres', 'abs', 'none', 'clear', 'restore'])],
             'ops.*.state.segs' => ['nullable', 'array', 'max:2'],
             'ops.*.state.segs.*.in' => ['nullable', 'string', 'max:12'],
             'ops.*.state.segs.*.out' => ['nullable', 'string', 'max:12'],
+            // Undo: a day exactly as snapshot() took it (B-30).
+            'ops.*.state.rows' => ['nullable', 'array', 'max:6'],
+            'ops.*.state.rows.*.session' => ['nullable', 'string', Rule::in(['AM', 'PM', 'FULL'])],
+            'ops.*.state.rows.*.in' => ['nullable', 'date'],
+            'ops.*.state.rows.*.out' => ['nullable', 'date'],
+            'ops.*.state.rows.*.health_in_code' => ['nullable', 'integer', 'between:0,255'],
+            'ops.*.state.rows.*.health_in_note' => ['nullable', 'string', 'max:120'],
+            'ops.*.state.rows.*.health_out_code' => ['nullable', 'integer', 'between:0,255'],
+            'ops.*.state.rows.*.health_out_note' => ['nullable', 'string', 'max:120'],
+            'ops.*.state.rows.*.returns' => ['nullable', 'array', 'max:20'],
+            'ops.*.state.rows.*.returns.*.left_at' => ['nullable', 'date'],
+            'ops.*.state.rows.*.returns.*.returned_at' => ['nullable', 'date'],
+            'ops.*.state.mark' => ['nullable', 'array'],
+            'ops.*.state.mark.mark' => ['nullable', Rule::in([\App\Models\DssDayMark::ABSENT, \App\Models\DssDayMark::NONE])],
+            'ops.*.state.mark.kept' => ['nullable', 'array'],
         ]);
 
         $children = Child::whereIn('id', collect($data['ops'])->pluck('child_id')->unique())->get()->keyBy('id');
 
+        // Each day as it stood, so Undo puts back exactly that — trips out
+        // and back, health notes and the Absent mark included (B-30).
+        $undo = [];
+
         try {
-            foreach ($data['ops'] as $op) {
-                $child = $children[$op['child_id']] ?? null;
-                if (! $child) {
-                    continue;
+            DB::transaction(function () use ($data, $children, $request, &$undo) {
+                foreach ($data['ops'] as $op) {
+                    $child = $children[$op['child_id']] ?? null;
+                    if (! $child) {
+                        continue;
+                    }
+                    $undo[] = ['child_id' => $child->id, 'date' => $op['date'], 'state' => $this->dss->snapshot($child, $op['date'])];
+                    $this->dss->apply($child, $op['date'], $op['state'], $request->user());
                 }
-                $this->dss->apply($child, $op['date'], $op['state'], $request->user());
-            }
+            });
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        return response()->json(['saved' => true] + $this->dss->month($year, $month, $filter['rooms'], $filter['sub'], $filter['q']));
+        return response()->json(['saved' => true, 'undo' => $undo] + $this->dss->month($year, $month, $filter['rooms'], $filter['sub'], $filter['q']));
     }
 
     /** What the export would hold: the range, the checks, and the first rows. */

@@ -2,8 +2,52 @@
     @csrf
     @if($method !== 'POST') @method($method) @endif
     <div class="grid gap-5 sm:grid-cols-2">
-        <label class="block"><span class="mb-2 block text-sm font-semibold">Name <span class="text-rose-500">*</span></span><input name="name" value="{{ old('name', $teacher->name) }}" class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-white/10 dark:bg-slate-800" required><x-input-error :messages="$errors->get('name')" /></label>
+        {{-- Add staff: a name already on the team is said while it is typed
+             (QA, Dec 2026), as well as on Save, which still asks for the tick.
+             The names come from TeacherController::create. --}}
+        <div x-data="{ name: @js(old('name', $teacher->name) ?? ''), team: @js($sameNames ?? []), timer: null, match: '',
+                       check() { clearTimeout(this.timer); this.timer = setTimeout(() => { const k = this.name.trim().replace(/\s+/g, ' ').toLowerCase(); this.match = (k && this.team[k]) || ''; }, 300); } }"
+             x-init="check()">
+        <label class="block"><span class="mb-2 block text-sm font-semibold">Name <span class="text-rose-500">*</span></span><input name="name" x-model="name" @input="check()" value="{{ old('name', $teacher->name) }}" class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-white/10 dark:bg-slate-800" required><x-input-error :messages="$errors->get('name')" />
+            <span x-show="match && ! @js($errors->has('same_name'))" x-cloak class="mt-1 block text-xs font-semibold text-amber-700 dark:text-amber-300" data-same-name-live x-text="'⚠ There’s already a ' + name.trim() + ' on the team (' + match + '). Check this is a different person.'"></span></label>
+        </div>
         <label class="block"><span class="mb-2 block text-sm font-semibold">Email <span class="text-rose-500">*</span></span><input type="email" name="email" autocomplete="off" value="{{ old('email', $teacher->email) }}" class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-white/10 dark:bg-slate-800" required><x-input-error :messages="$errors->get('email')" /></label>
+        @if($errors->has('same_name') || old('confirm_same_name'))
+        <div class="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-400/40 dark:bg-amber-500/10 dark:text-amber-200" data-same-name-warning>
+            @if($errors->has('same_name'))<p class="font-semibold">⚠ {{ $errors->first('same_name') }}</p>@endif
+            <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="confirm_same_name" value="1" @checked(old('confirm_same_name'))> Yes — this is a different person, add them anyway</label>
+        </div>
+        @endif
+        {{-- What they work as (17 Dec 2026, App\Services\StaffRoles).
+             Classroom teacher is the account's base: attendance, children
+             and messages for their rooms. Chores, Kitchen and Director are
+             the workspaces they may pick at sign-in (users.allowed_roles).
+             Director makes an admin account, so only the director is
+             offered it. --}}
+        @php($canGrantDirector = \App\Services\LoginTypes::canGrantDirector(auth()->user()))
+        @php($ticked = old('allowed_roles_sent') ? (array) old('allowed_roles', []) : ($teacher->exists ? $teacher->allowedRoles() : []))
+        @php($classroomOn = old('allowed_roles_sent') ? (bool) old('classroom_teacher') : (! $teacher->exists || \App\Services\StaffRoles::isClassroomTeacher($teacher)))
+        <div class="sm:col-span-2" data-allowed-roles><span class="mb-2 block text-sm font-semibold">Works as</span>
+            <input type="hidden" name="allowed_roles_sent" value="1">
+            <div class="flex flex-wrap gap-4 text-sm">
+                <label class="inline-flex items-center gap-2"><input type="checkbox" name="classroom_teacher" value="1" data-classroom-box @checked($classroomOn)> Classroom teacher</label>
+                @foreach(['chores' => 'Chores', 'kitchen' => 'Kitchen'] as $value => $label)
+                    <label class="inline-flex items-center gap-2"><input type="checkbox" name="allowed_roles[]" value="{{ $value }}" @checked(in_array($value, $ticked, true))> {{ $label }}</label>
+                @endforeach
+                @if($canGrantDirector)
+                    <input type="hidden" name="director_shown" value="1">
+                    <label class="inline-flex items-center gap-2"><input type="checkbox" name="allowed_roles[]" value="director" data-director-box @checked(in_array('director', $ticked, true))> Director (admin access)</label>
+                @endif
+            </div>
+            <span class="mt-1 block text-xs text-slate-500">
+                <b>Chores</b>: the chores checklist, Teacher Attendance and the schedule.
+                <b>Kitchen</b>: meals, allergies, fridge temperatures and stock.
+                @if($canGrantDirector)<b>Director</b>: a full admin account; they move from Teachers to the Staff page as an admin.@endif
+                With more than one, they choose today's at sign-in and can switch from the top bar. Every login keeps its own time clock, schedule and leave.
+            </span>
+            <x-input-error :messages="$errors->get('allowed_roles')" />
+            <x-input-error :messages="$errors->get('allowed_roles.*')" />
+            <x-input-error :messages="$errors->get('login_type')" /></div>
         <label class="block sm:col-span-2"><span class="mb-2 block text-sm font-semibold">Assigned classrooms</span><select name="classrooms[]" multiple class="h-40 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-white/10 dark:bg-slate-800"><option value="">No classroom assigned</option>@foreach($classrooms as $classroom)<option value="{{ $classroom }}" @selected(in_array($classroom, old('classrooms', $teacher->assignedClassrooms()), true))>{{ $classroom }}</option>@endforeach</select><p class="mt-2 text-xs text-slate-500">Select one or more classrooms for this teacher.</p><x-input-error :messages="$errors->get('classrooms')" /></label>
         @if($teacher->exists)
         <label class="block"><span class="mb-2 block text-sm font-semibold">New password</span><input type="password" name="password" autocomplete="new-password" minlength="12" class="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-white/10 dark:bg-slate-800"><span class="mt-1 block text-xs text-slate-500">At least 12 characters, with letters and numbers. Leave blank to keep the current one.</span><x-input-error :messages="$errors->get('password')" /></label>

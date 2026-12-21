@@ -109,7 +109,9 @@ class SchedulePageTest extends TestCase
         $json = $this->preview(['kind' => 'move', 'id' => $shift->id, 'to' => 'Infant'])->assertOk()->json();
 
         $this->assertSame('Move Emily Carter from Toddler to Infant', $json['title']);
-        $this->assertFalse($json['blocked']);
+        // It would leave Toddler short, so it can't be saved (QA, 22 Dec 2026).
+        $this->assertTrue($json['blocked']);
+        $this->assertStringStartsWith('Can’t move: Toddler would be below ratio', $json['blockedReason']);
 
         // The whole shift, or from a time in the afternoon.
         $this->assertSame('whole', $json['opt']);
@@ -142,15 +144,52 @@ class SchedulePageTest extends TestCase
 
     public function test_a_preference_is_reported_but_never_blocks(): void
     {
-        $this->emily->staffRules()->create(['rule_type' => 'ROOM_PREFERENCE', 'priority' => 'SOFT', 'value_text' => 'Toddler']);
-        $shift = StaffShift::where('user_id', $this->emily->id)->first();
+        // Hannah leaves PreK, which has no children, so no room goes short.
+        $this->hannah->staffRules()->create(['rule_type' => 'ROOM_PREFERENCE', 'priority' => 'SOFT', 'value_text' => 'PreK']);
+        $shift = StaffShift::where('user_id', $this->hannah->id)->first();
 
-        $json = $this->preview(['kind' => 'move', 'id' => $shift->id, 'to' => 'Infant'])->assertOk()->json();
+        $json = $this->preview(['kind' => 'move', 'id' => $shift->id, 'to' => 'Toddler'])->assertOk()->json();
 
         $this->assertFalse($json['blocked']);
+        $this->assertNull($json['blockedReason']);
         $prefer = collect($json['impact'])->firstWhere('tag', 'Prefer');
         $this->assertNotNull($prefer);
-        $this->assertStringContainsString('Emily Carter prefers Toddler', $prefer['text']);
+        $this->assertStringContainsString('Hannah Brooks prefers PreK', $prefer['text']);
+
+        // And it saves.
+        $this->apply(['kind' => 'move', 'id' => $shift->id, 'to' => 'Toddler', 'opt' => 'whole'])->assertOk();
+        $this->assertSame('Toddler', $shift->fresh()->classroom);
+    }
+
+    public function test_a_move_that_leaves_a_room_short_is_refused_and_nothing_is_saved(): void
+    {
+        // QA, 22 Dec 2026: the preview said Short but the move saved anyway.
+        $shift = StaffShift::where('user_id', $this->emily->id)->first();
+
+        $this->apply(['kind' => 'move', 'id' => $shift->id, 'to' => 'Infant', 'opt' => 'whole'])
+            ->assertStatus(422)
+            ->assertJson(fn ($json) => $json->where('message', fn ($m) => str_starts_with($m, 'Can’t move: Toddler would be below ratio'))->etc());
+
+        $this->assertSame('Toddler', $shift->fresh()->classroom);
+        $this->assertSame(1, StaffShift::where('user_id', $this->emily->id)->count());
+        $this->assertSame(0, (int) StaffScheduleWeek::firstWhere('week_start', self::WEEK)?->edits);
+    }
+
+    public function test_the_page_explains_the_block_and_brings_the_cards_into_view(): void
+    {
+        $html = $this->actingAs($this->admin)->get(route('staff-schedule.index', ['week' => self::WEEK, 'view' => 'room']))->assertOk()->getContent();
+
+        // The Move button's reason, and help text that matches the rule.
+        $this->assertStringContainsString('data-blocked-reason', $html);
+        $this->assertStringContainsString('pend.blockedReason', $html);
+        $this->assertStringContainsString('a move can\'t leave a room', $html);
+        $this->assertStringContainsString('More staff than needed, and a Prefer rule, are only reported.', $html);
+        // The shift editor and the preview scroll into view and take focus.
+        $this->assertStringContainsString('tabindex="-1" aria-live="polite" data-pending', $html);
+        $this->assertStringContainsString('tabindex="-1" data-selection', $html);
+        $this->assertStringContainsString("this.reveal('[data-selection]')", $html);
+        $this->assertStringContainsString("this.reveal('[data-pending]')", $html);
+        $this->assertStringContainsString("scrollIntoView({behavior: 'smooth', block: 'nearest'})", $html);
     }
 
     // ---------------- applying a change ----------------
@@ -181,14 +220,15 @@ class SchedulePageTest extends TestCase
 
     public function test_a_split_move_keeps_the_morning_and_moves_the_afternoon(): void
     {
-        $shift = StaffShift::where('user_id', $this->emily->id)->first();
+        // Hannah from PreK (no children): no room goes short, so it saves.
+        $shift = StaffShift::where('user_id', $this->hannah->id)->first();
 
-        $this->apply(['kind' => 'move', 'id' => $shift->id, 'to' => 'Infant', 'opt' => (string) (12 * 60)])->assertOk();
+        $this->apply(['kind' => 'move', 'id' => $shift->id, 'to' => 'Toddler', 'opt' => (string) (12 * 60)])->assertOk();
 
-        $mine = StaffShift::where('user_id', $this->emily->id)->orderBy('starts_at')->get();
+        $mine = StaffShift::where('user_id', $this->hannah->id)->orderBy('starts_at')->get();
         $this->assertCount(2, $mine);
-        $this->assertSame(['Toddler', 8 * 60, 12 * 60], [$mine[0]->classroom, $mine[0]->starts_at, $mine[0]->ends_at]);
-        $this->assertSame(['Infant', 12 * 60, 16 * 60, StaffShift::ROLE_FLOAT], [$mine[1]->classroom, $mine[1]->starts_at, $mine[1]->ends_at, $mine[1]->role]);
+        $this->assertSame(['PreK', 8 * 60, 12 * 60], [$mine[0]->classroom, $mine[0]->starts_at, $mine[0]->ends_at]);
+        $this->assertSame(['Toddler', 12 * 60, 16 * 60, StaffShift::ROLE_FLOAT], [$mine[1]->classroom, $mine[1]->starts_at, $mine[1]->ends_at, $mine[1]->role]);
     }
 
     public function test_who_could_cover_lists_only_people_the_rules_allow(): void

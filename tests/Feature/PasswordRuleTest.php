@@ -56,4 +56,71 @@ class PasswordRuleTest extends TestCase
         $this->assertStringContainsString('name="password" minlength="12"', $html);
         $this->assertStringNotContainsString('minlength="8"', $html);
     }
+    /**
+     * The same rule and the same words on every form that sets a password
+     * (App\Support\NewPassword, forgot-password round).
+     */
+    public function test_every_form_gives_the_same_message_for_the_same_mistake(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'job_role' => 'Director', 'password' => Hash::make('admin-password-1')]);
+        $teacher = User::factory()->create(['role' => 'teacher', 'password' => Hash::make('teacher-pass-12')]);
+        $noNumber = ['password' => 'abcdefghijklm', 'password_confirmation' => 'abcdefghijklm'];
+        $mismatch = ['password' => 'twelve-chars-1', 'password_confirmation' => 'twelve-chars-2'];
+
+        $forms = [
+            'profile' => fn (array $p) => $this->actingAs($admin)->put(route('profile.password.update'), $p + ['current_password' => 'admin-password-1']),
+            'staff record' => fn (array $p) => $this->actingAs($admin)->post(route('staff.password', $teacher), $p),
+            'add teacher' => fn (array $p) => $this->actingAs($admin)->post(route('teachers.store'), $p + ['name' => 'New Person', 'email' => 'new.person@example.test', 'send_invite' => '0']),
+        ];
+
+        foreach ($forms as $form => $send) {
+            $send($noNumber)->assertSessionHasErrors(['password' => 'Include at least one number.']);
+            $send($mismatch)->assertSessionHasErrors(['password' => 'The two passwords don’t match. Type the same password in both boxes.']);
+            $send(['password' => 'short1', 'password_confirmation' => 'short1'])->assertSessionHasErrors(['password' => 'Use at least 12 characters.']);
+        }
+
+        // Different from the one they have: the staff record and the profile.
+        $this->actingAs($admin)->post(route('staff.password', $teacher), ['password' => 'teacher-pass-12', 'password_confirmation' => 'teacher-pass-12'])
+            ->assertSessionHasErrors(['password' => 'Choose a password that’s different from your current one.']);
+        $this->actingAs($admin)->put(route('profile.password.update'), ['current_password' => 'admin-password-1', 'password' => 'admin-password-1', 'password_confirmation' => 'admin-password-1'])
+            ->assertSessionHasErrors(['password' => 'Choose a password that’s different from your current one.']);
+
+        $this->assertFalse(User::where('email', 'new.person@example.test')->exists());
+    }
+
+    /** A new password ends other sessions, but not the one that changed it. */
+    public function test_changing_your_own_password_keeps_you_signed_in_here(): void
+    {
+        $user = User::factory()->create(['role' => 'teacher', 'email' => 'tess@example.test', 'password' => Hash::make('old-password-12')]);
+
+        $this->post(route('login.store'), ['email' => 'tess@example.test', 'password' => 'old-password-12']);
+        $this->get(route('profile.edit'))->assertOk();
+
+        $this->put(route('profile.password.update'), [
+            'current_password' => 'old-password-12', 'password' => 'new-password-12', 'password_confirmation' => 'new-password-12',
+        ])->assertSessionHasNoErrors();
+
+        $this->get(route('profile.edit'))->assertOk();
+        $this->assertAuthenticatedAs($user->fresh());
+    }
+
+    /** A director setting a teacher's password signs that teacher out elsewhere. */
+    public function test_a_director_setting_a_password_signs_the_teacher_out_elsewhere(): void
+    {
+        $teacher = User::factory()->create(['role' => 'teacher', 'email' => 'tess@example.test', 'password' => Hash::make('old-password-12')]);
+        $admin = User::factory()->create(['role' => 'admin', 'job_role' => 'Director']);
+
+        $this->post(route('login.store'), ['email' => 'tess@example.test', 'password' => 'old-password-12']);
+        $this->get(route('profile.edit'))->assertOk();
+        $teachersSession = session()->all();
+
+        $this->flushSession();
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($admin)->post(route('staff.password', $teacher), ['password' => 'given-password-12', 'password_confirmation' => 'given-password-12'])->assertSessionHasNoErrors();
+
+        $this->flushSession();
+        $this->app['auth']->forgetGuards();
+        $this->withSession($teachersSession)->get(route('profile.edit'))->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
 }

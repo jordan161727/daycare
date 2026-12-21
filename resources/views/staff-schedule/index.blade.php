@@ -180,7 +180,7 @@
         <div class="sch-main">
 
             {{-- The pending change: what it does, before it is saved. --}}
-            <section x-show="pending" x-cloak class="ch-card pendcard" data-pending>
+            <section x-show="pending" x-cloak class="ch-card pendcard" tabindex="-1" aria-live="polite" data-pending>
                 <span style="font-size: 16px; font-weight: 700;" x-text="pend ? pend.title : 'Checking…'"></span>
                 <div x-show="pend && pend.opts.length" style="display: flex; gap: 6px; flex-wrap: wrap;">
                     <template x-for="o in (pend ? pend.opts : [])" :key="o.k">
@@ -196,7 +196,7 @@
                 <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                     <button type="button" class="btn pri" :disabled="! pend || pend.blocked || busy" @click="apply()" x-text="busy ? 'Saving…' : (pend ? pend.applyLabel : 'Apply')"></button>
                     <button type="button" class="btn" @click="cancel()">Cancel</button>
-                    <span x-show="pend && pend.blocked" style="font-size: 13px; color: #be123c;">Blocked by a Must rule.</span>
+                    <span x-show="pend && pend.blocked" style="font-size: 13px; color: #be123c;" data-blocked-reason x-text="pend ? (pend.blockedReason || 'Blocked by a Must rule.') : ''">Blocked by a Must rule.</span>
                 </div>
             </section>
 
@@ -292,7 +292,7 @@
                 <span x-show="d && d.tray.length === 0" style="font-size: 13px;" class="faint">Everyone is working today.</span>
             </section>
 
-            <section class="ch-card" style="padding: 16px; display: flex; flex-direction: column; gap: 10px;" data-selection>
+            <section class="ch-card" style="padding: 16px; display: flex; flex-direction: column; gap: 10px;" tabindex="-1" data-selection>
                 <span style="font-size: 15px; font-weight: 700;" x-text="selTitle()"></span>
                 <span style="font-size: 13px; line-height: 1.5;" class="muted" x-text="selHelp()"></span>
                 <div x-show="canEdit && (selShift() || trayPick)" style="display: flex; flex-wrap: wrap; gap: 6px;">
@@ -328,7 +328,7 @@
 
             <section class="ch-card" style="padding: 16px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.5;" class="muted">
                 <span style="font-size: 15px; font-weight: 700; color: #1c2130;">How the checks work</span>
-                <span class="muted">Before a change is saved you see what it does to both rooms: <b style="color: #be123c;">short</b> (below ratio), <b style="color: #1b5e91;">more staff than needed</b>, and any Must rule it would break — those can't be saved. A Prefer rule is only reported.</span>
+                <span class="muted">Before a change is saved you see what it does to both rooms: <b style="color: #be123c;">short</b> (below ratio), <b style="color: #1b5e91;">more staff than needed</b>, and any Must rule it would break. A Must rule can't be broken, and a move can't leave a room <b style="color: #be123c;">short</b> — those can't be saved. More staff than needed, and a Prefer rule, are only reported.</span>
             </section>
         </aside>
     </div>
@@ -472,11 +472,24 @@ function schedulePage(opts) { return {
     select(id) {
         this.sel = this.sel === id ? null : id;
         this.trayPick = null;
+        if (this.sel !== null) this.reveal('[data-selection]');
+    },
+    // Bring a card that just opened into view and onto the keyboard (QA, 22
+    // Dec 2026): the shift editor sits below the rooms and the preview above
+    // them, so on a long day either could open off-screen.
+    reveal(selector) {
+        this.$nextTick(() => {
+            const el = document.querySelector(selector);
+            if (! el) return;
+            el.focus({preventScroll: true});
+            el.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        });
     },
     pickTray(t) {
         if (! this.canEdit || ! t.ok) return;
         this.trayPick = this.trayPick === t.user_id ? null : t.user_id;
         this.sel = null;
+        if (this.trayPick !== null) this.reveal('[data-selection]');
     },
     trayPerson() {
         return this.d && this.trayPick ? this.d.tray.find(t => t.user_id === this.trayPick) : null;
@@ -535,7 +548,7 @@ function schedulePage(opts) { return {
         this.pend = null;
         this.error = '';
         await this.preview();
-        this.$nextTick(() => document.querySelector('[data-pending]')?.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
+        this.reveal('[data-pending]');
     },
     setOpt(k) {
         if (! this.pending) return;

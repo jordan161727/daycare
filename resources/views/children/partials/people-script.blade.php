@@ -19,6 +19,8 @@ function peopleStep(config) { return {
     creating: false,
     saving: false,
     createError: '',
+    // Somebody on file who matches the new person (QA, 15 Dec 2026): nothing saved until a choice.
+    match: null,
     draft: {},
 
     drawer: { open: false, person: {}, children: [], ssn: '', saving: false, error: '' },
@@ -235,6 +237,13 @@ function peopleStep(config) { return {
         } catch { this.results = []; } finally { this.searching = false; }
     },
 
+    /** The match, linked on purpose — with nothing ticked, as any link. */
+    async linkMatch() {
+        if (! this.match) return;
+        await this.linkExisting({ id: this.match.match.id });
+        if (! this.error) { this.match = null; this.creating = false; this.resetDraft(); }
+    },
+
     async linkExisting(person) {
         this.error = '';
 
@@ -258,12 +267,12 @@ function peopleStep(config) { return {
 
     /* ---- somebody genuinely new ---- */
 
-    async createPerson() {
+    async createPerson(anyway = false) {
         this.createError = '';
         this.saving = true;
 
         try {
-            const body = { child_id: this.childId, ...this.draft };
+            const body = { child_id: this.childId, ...this.draft, ...(anyway ? { create_anyway: true } : {}) };
 
             // Blank means "the child's household", which is what the tick says.
             if (this.draft.same_as_household) body.address = null;
@@ -272,18 +281,18 @@ function peopleStep(config) { return {
             const response = await window.postJson('/people', body);
             const data = await response.json().catch(() => ({}));
 
+            // Already on file: say who, link nobody (QA, 15 Dec 2026).
+            if (response.status === 409 && data.status === 'match') {
+                this.match = data;
+                return;
+            }
+
             if (! response.ok) {
                 throw new Error(data.message || Object.values(data.errors ?? {}).flat()[0] || 'That person could not be created.');
             }
 
+            this.match = null;
             this.rows.push(this.rowFrom(data.person));
-
-            // Somebody who turned out to be on file already is linked rather
-            // than refused — the press said they belong to this child, and that
-            // was true whether or not the record had to be made.
-            if (data.status === 'linked_existing') {
-                this.error = `${data.person.name} was already on file, so the existing record was linked.`;
-            }
 
             this.creating = false;
             this.resetDraft();

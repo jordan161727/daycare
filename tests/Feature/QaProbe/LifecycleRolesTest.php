@@ -431,7 +431,8 @@ class LifecycleRolesTest extends TestCase
             ->filter(fn ($r) => in_array('DELETE', $r->methods(), true) && str_contains($r->uri(), 'children'))
             ->map(fn ($r) => $r->uri())->values()->all();
 
-        $this->assertSame(['children/{child}/alerts/{index}'], $deleting, 'only the alert delete is expected');
+        // The alert delete, and taking back a mistaken payment (a ledger line, never the child).
+        $this->assertSame(['children/{child}/payments/{entry}', 'children/{child}/alerts/{index}'], $deleting, 'only the alert and payment deletes are expected');
         $this->assertFalse(Route::has('children.destroy'));
     }
 

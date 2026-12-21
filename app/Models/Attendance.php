@@ -67,6 +67,46 @@ class Attendance extends Model
         return $this->hasMany(AttendanceReturn::class)->orderBy('returned_at');
     }
 
+    /**
+     * Each stretch the child was actually in, split at their trips out:
+     * [[in, out], ...] as Carbon, the last out null while still in.
+     *
+     * The row holds the first arrival and the latest departure; a child in
+     * 1:45–1:46 and 3:00–3:01 was here 2 minutes, not 1h 16m (QA, 15 Dec 2026).
+     * The check-in card shows the same pairs.
+     *
+     * @return list<array{0: \Illuminate\Support\Carbon, 1: ?\Illuminate\Support\Carbon}>
+     */
+    public function visits(): array
+    {
+        if ($this->signed_in_at === null) {
+            return [];
+        }
+
+        $pairs = [];
+        $from = $this->signed_in_at;
+        foreach ($this->returns->sortBy(fn ($trip) => $trip->left_at->timestamp) as $trip) {
+            $pairs[] = [$from, $trip->left_at];
+            $from = $trip->returned_at;
+        }
+        $pairs[] = [$from, $this->signed_out_at];
+
+        return $pairs;
+    }
+
+    /** Minutes actually present: the closed visits added up. An open one counts nothing. */
+    public function minutesPresent(): int
+    {
+        $seconds = 0;
+        foreach ($this->visits() as [$in, $out]) {
+            if ($out !== null && $out->gt($in)) {
+                $seconds += $out->getTimestamp() - $in->getTimestamp();
+            }
+        }
+
+        return intdiv($seconds, 60);
+    }
+
     /** The code on one end of the day, named by direction. */
     public function healthCode(string $direction): ?int
     {

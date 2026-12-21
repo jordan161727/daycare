@@ -82,6 +82,8 @@ class User extends Authenticatable
             'temp_password_expires_at' => 'datetime',
             'password_changed_at' => 'datetime',
             'classrooms' => 'array',
+            // The workspaces this person may pick (App\Services\StaffRoles).
+            'allowed_roles' => 'array',
             'dob' => 'date:Y-m-d',
             'start_date' => 'date:Y-m-d',
             'direct_deposit' => 'boolean',
@@ -172,12 +174,137 @@ class User extends Authenticatable
         return StaffRule::employmentLabel($this->employment);
     }
 
-    /** On the books but not on the schedule: inactive, or not a teaching job. */
+    /**
+     * Whether this account may clock in at the front-desk clock or a room
+     * tablet (QA B-26, 16 Dec 2026): staff (a director or a teacher) whose
+     * employment is not Inactive. Anyone else's card or PIN is refused.
+     */
+    public function canClockIn(): bool
+    {
+        return in_array($this->role, ['admin', 'teacher'], true) && $this->employment !== 'INACTIVE';
+    }
+
+    /**
+     * Whether Forgot password? may email this account a link: staff (a
+     * director or a teacher, Kitchen and Chores included) whose employment
+     * is not Inactive. Everyone else gets the same answer and no email.
+     */
+    public function canResetPassword(): bool
+    {
+        return in_array($this->role, ['admin', 'teacher'], true) && $this->employment !== 'INACTIVE';
+    }
+
+    /**
+     * A staff account set to Inactive (QA, 22 Dec 2026): no sign-in, no
+     * kiosk PIN, and any open session is ended. Only staff — a parent's
+     * account has no employment and is never inactive this way.
+     */
+    public function isInactiveStaff(): bool
+    {
+        return in_array($this->attributes['role'] ?? null, ['admin', 'teacher'], true) && $this->employment === 'INACTIVE';
+    }
+
+    /**
+     * Staff phones read like parents' (QA, 22 Dec 2026): ten digits as
+     * (716) 555-0199, anything else as typed (Person::displayPhone). Display
+     * only: what is stored stays as typed (QaPagesSeventeenNovTest).
+     */
+    protected function phone(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            get: fn ($value) => Person::displayPhone($value),
+        );
+    }
+
+    protected function emergencyPhone(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            get: fn ($value) => Person::displayPhone($value),
+        );
+    }
+
+    /**
+     * On the books but not on the schedule: inactive, not a teaching job, or
+     * a Kitchen or Chores login — they cannot open a room's register, so the
+     * schedule must not count them in a room's ratio.
+     */
     public function isOffSchedule(): bool
     {
         return $this->employment === 'INACTIVE'
             || $this->role !== 'teacher'
+            || $this->isLimitedLogin()
             || in_array($this->jobRole(), ['Director', 'Cook', 'Administrator'], true);
+    }
+
+    /**
+     * What an account signs in as (Jordan, 11 Dec 2026), as the Teachers form
+     * offers it. Director is an admin account; Kitchen and Chores are teacher
+     * accounts held to a few pages by LimitLoginType. Keyed by the value the
+     * form sends.
+     */
+    public const LOGIN_TYPES = [
+        'teacher' => 'Teacher',
+        'kitchen' => 'Kitchen',
+        'chores' => 'Chores',
+        'director' => 'Director',
+    ];
+
+    /** The login types stored in users.login_type: the narrowed ones. */
+    public const LIMITED_LOGIN_TYPES = ['kitchen', 'chores'];
+
+    /** teacher, kitchen, chores, director — or office, for an admin who is not the director. */
+    public function loginType(): string
+    {
+        if ($this->isAdmin()) {
+            return $this->isOwner() ? 'director' : 'office';
+        }
+
+        return $this->isLimitedLogin() ? $this->login_type : 'teacher';
+    }
+
+    /**
+     * Every role this person may work as, for the staff record's login line:
+     * "Teacher, Chores, Director" (B-36). An office admin's Director reads
+     * "Admin (office)".
+     */
+    public function rolesLabel(): string
+    {
+        return implode(', ', array_map(
+            fn (string $role) => $role === 'director' && ! $this->isOwner() ? 'Admin (office)' : \App\Services\StaffRoles::label($role),
+            $this->allowedRoles(),
+        ));
+    }
+
+    public function loginTypeLabel(): string
+    {
+        return self::LOGIN_TYPES[$this->loginType()] ?? 'Admin';
+    }
+
+    /**
+     * Only Kitchen or Chores: an account with neither the Teacher nor the
+     * Director workspace (App\Services\StaffRoles), so no rooms of its own.
+     */
+    public function isLimitedLogin(): bool
+    {
+        return array_intersect($this->allowedRoles(), ['teacher', 'director']) === [];
+    }
+
+    /** @return array<int, string> the workspaces this person may pick */
+    public function allowedRoles(): array
+    {
+        return \App\Services\StaffRoles::allowedFor($this);
+    }
+
+    /** The workspace this session is in, or null before one is picked. */
+    public function activeRole(): ?string
+    {
+        return \App\Services\StaffRoles::active($this);
+    }
+
+    /** Where this person lands: their active workspace's page. */
+    public function homeRoute(): string
+    {
+        return \App\Services\StaffRoles::home(\App\Services\StaffRoles::current($this));
     }
 
     /** Every movement on their leave balances. The balance is the sum. */
@@ -296,6 +423,48 @@ class User extends Authenticatable
         return $this->role === 'admin';
     }
 
+    /* ------------------------------------------- B-36: roles that add up */
+
+    /**
+     * The workspace this request works in when it is not Director — set by
+     * App\Http\Middleware\RequireWorkspace for an admin who picked Teacher,
+     * Chores or Kitchen today. Never stored: while it is set, `role` reads
+     * "teacher", so every check in the app treats them as staff, but the
+     * users.role column still says admin and a save writes admin back.
+     */
+    public ?string $workingAs = null;
+
+    /** users.role, but "teacher" for an admin working as staff today. */
+    protected function role(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::get(
+            fn ($value) => $value === 'admin' && $this->workingAs !== null && $this->workingAs !== 'director' ? 'teacher' : $value,
+        );
+    }
+
+    /** An admin account, whatever it is working as today (users.role as stored). */
+    public function isAdminAccount(): bool
+    {
+        return ($this->attributes['role'] ?? null) === 'admin';
+    }
+
+    /** The bases an account can have under Director (users.base_role). */
+    public const BASE_ROLES = ['teacher', 'chores', 'kitchen'];
+
+    /**
+     * What this person does when they are not being Director: teacher, chores
+     * or kitchen (B-36, Dec 2026). For an account that is not an admin it is
+     * the login type, as always. For an admin it is users.base_role, kept when
+     * Director was given — null for a Director with nothing underneath.
+     */
+    public function baseRole(): ?string
+    {
+        if (! $this->isAdminAccount()) {
+            return in_array($this->login_type, self::LIMITED_LOGIN_TYPES, true) ? $this->login_type : 'teacher';
+        }
+
+        return in_array($this->base_role ?? null, self::BASE_ROLES, true) ? $this->base_role : null;
+    }
     /**
      * The director: an admin account whose job is Director.
      *
@@ -304,7 +473,7 @@ class User extends Authenticatable
      */
     public function isDirector(): bool
     {
-        return $this->isAdmin() && $this->job_role === 'Director';
+        return $this->isAdmin() && ($this->login_type === 'director' || $this->job_role === 'Director');
     }
 
     /**
@@ -315,7 +484,10 @@ class User extends Authenticatable
      */
     public function isOwner(): bool
     {
-        return $this->isAdmin() && (blank($this->job_role) || $this->job_role === 'Director');
+        // A Director login (users.login_type, QA B-34, Dec 2026) whatever the
+        // job on the record; or, for accounts made before that, an admin whose
+        // job is Director or not set.
+        return $this->isAdmin() && ($this->login_type === 'director' || blank($this->job_role) || $this->job_role === 'Director');
     }
 
     /**
@@ -432,6 +604,17 @@ class User extends Authenticatable
 
         static::saved($forget);
         static::deleted($forget);
+
+        // allowed_roles stays in step with the account however it changes —
+        // a Director login granted, admin access removed in Settings, a
+        // Kitchen account made a teacher (App\Services\StaffRoles). Only once
+        // the column is there (a fresh model, or code ahead of its migration,
+        // has no such attribute and is read from the login type meanwhile).
+        static::saving(function (self $user) {
+            if (array_key_exists('allowed_roles', $user->getAttributes()) && $user->isDirty(['role', 'login_type', 'base_role'])) {
+                $user->allowed_roles = \App\Services\StaffRoles::normalize($user);
+            }
+        });
     }
 
     /** @var array<int, string>|null */
@@ -552,7 +735,10 @@ class User extends Authenticatable
      */
     public function jobRole(): string
     {
-        return $this->jobRoleOrLegacy() ?? ucfirst((string) $this->role);
+        // A Kitchen or Chores login with no job reads as its login type, not
+        // "Teacher" — it is a teacher account, but nobody calls it that.
+        return $this->jobRoleOrLegacy()
+            ?? ($this->isLimitedLogin() ? $this->loginTypeLabel() : ucfirst((string) $this->role));
     }
 
     /**
@@ -596,13 +782,22 @@ class User extends Authenticatable
         // Untitled teachers on the retired "Lead" employment type read as Lead
         // Teacher (jobRoleOrLegacy), not as Teacher.
         $legacyLead = fn ($q) => $q->where('employment', 'LEAD')->where('role', 'teacher');
+        // Untitled Kitchen and Chores logins read as Kitchen and Chores (jobRole).
+        $ordinary = fn ($q) => $q->whereNull('login_type')->orWhereNotIn('login_type', self::LIMITED_LOGIN_TYPES);
+        $loginType = strtolower($role);
 
         return $query->where(fn ($outer) => $outer
             ->where('job_role', $role)
             ->orWhere(fn ($fallback) => $fallback
                 ->where($unset)
                 ->where('role', strtolower($role))
+                ->where($ordinary)
                 ->where(fn ($q) => $q->whereNull('employment')->orWhere('employment', '!=', 'LEAD')->orWhere('role', '!=', 'teacher')))
+            ->when(in_array($loginType, self::LIMITED_LOGIN_TYPES, true), fn ($q) => $q->orWhere(fn ($limited) => $limited
+                ->where($unset)
+                ->where('role', 'teacher')
+                ->where('login_type', $loginType)
+                ->where(fn ($e) => $e->whereNull('employment')->orWhere('employment', '!=', 'LEAD'))))
             ->when($role === 'Lead Teacher', fn ($q) => $q->orWhere(fn ($lead) => $lead->where($unset)->where($legacyLead))));
     }
 
@@ -632,6 +827,39 @@ class User extends Authenticatable
     public function staffId(): string
     {
         return 'S-'.str_pad((string) $this->id, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * The name, told apart from anyone else on the team with the same one
+     * (QA B-08: two Beth Jones) — "Beth Jones · PreK", or "Beth Jones ·
+     * S-0057" when the room does not tell them apart either. Just the name
+     * for everybody else.
+     */
+    public function distinctName(): string
+    {
+        $twins = self::sameNameStaff()[self::nameKey($this->name)] ?? [];
+        if (count($twins) < 2) {
+            return (string) $this->name;
+        }
+
+        $sameRoom = collect($twins)->filter(fn ($room) => $room === $this->classroom)->count() > 1;
+
+        return $this->name.' · '.(filled($this->classroom) && ! $sameRoom ? $this->classroom : $this->staffId());
+    }
+
+    /** Staff names held by more than one account: name key => [id => room]. Once per request. */
+    public static function sameNameStaff(): array
+    {
+        return once(fn () => self::query()->whereIn('role', ['teacher', 'admin'])->get(['id', 'name', 'classroom'])
+            ->groupBy(fn (self $u) => self::nameKey($u->name))
+            ->filter(fn ($group) => $group->count() > 1)
+            ->map(fn ($group) => $group->pluck('classroom', 'id')->all())
+            ->all());
+    }
+
+    private static function nameKey(?string $name): string
+    {
+        return mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $name)));
     }
 
     /**

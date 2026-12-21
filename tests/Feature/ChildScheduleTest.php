@@ -134,8 +134,8 @@ class ChildScheduleTest extends TestCase
 
         // Same order on both; the roster names the columns as the Phase 2
         // mock-up does (Child, Room), the sheet as it always has.
-        $this->actingAs($admin)->get(route('children.index'))->assertOk()->assertSeeInOrder(['LAN', 'Child', 'Room', 'DOB', 'Age']);
-        $this->actingAs($admin)->get(route('attendance.classic'))->assertOk()->assertSeeInOrder(['LAN', 'Student', 'Classroom', 'DOB', 'Age']);
+        $this->actingAs($admin)->get(route('children.index'))->assertOk()->assertSeeInOrder(['LAN', 'Child', 'Room', 'Age', 'Schedule', 'Record']);
+        $this->actingAs($admin)->get(route('attendance.classic'))->assertOk()->assertSeeInOrder(['LAN', 'Student', 'Classroom', 'Hours']);
     }
 
     public function test_the_roster_carries_the_age_beside_the_date(): void
@@ -230,6 +230,7 @@ class ChildScheduleTest extends TestCase
             ->put(route('children.update', $child), $this->formFor($child, [
                 'drop_off_time' => '07:00',
                 'pick_up_time' => '20:00',
+                'confirm_hours' => '1', // past the 6:00 PM close: the director's tick (QA round 7, B-07)
             ]))
             ->assertRedirect();
 

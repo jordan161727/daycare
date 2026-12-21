@@ -33,7 +33,7 @@ class ChildAddTabsTest extends TestCase
 
         $this->assertStringContainsString('Children · New record', $html);
         $this->assertStringContainsString('<h1 class="ca-title">Add child</h1>', $html);
-        $this->assertStringContainsString('Only first and last name are required to save.', $html);
+        $this->assertStringContainsString('First and last name are enough to save as Pending; to save as Active, also add a date of birth, a parent or guardian and an emergency contact.', $html);
         $this->assertStringContainsString('Import PDF / image', $html);
 
         // The summary strip, before anything is typed.

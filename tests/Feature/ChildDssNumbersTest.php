@@ -83,7 +83,7 @@ class ChildDssNumbersTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('children.show', $child))
             ->assertOk()
-            ->assertSee('DSS Case No')
+            ->assertSee('DSS case #')
             ->assertSee('S1177706D')
             ->assertSee('DSS CIN')
             ->assertSee('HB14137F');
@@ -96,7 +96,7 @@ class ChildDssNumbersTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('children.show', $this->makeChild()))
             ->assertOk()
-            ->assertDontSee('DSS Case No')
+            ->assertDontSee('DSS case #')
             ->assertDontSee('DSS CIN');
     }
 

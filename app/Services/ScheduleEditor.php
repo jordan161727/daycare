@@ -106,12 +106,18 @@ class ScheduleEditor
         $this->closed = ClosureDay::betweenDates(reset($dates), end($dates))->get()
             ->mapWithKeys(fn ($day) => [$day->closed_on->toDateString() => $day->label()])->all();
 
-        $byName = $this->staff->keyBy('name');
+        // A "never pair with" rule names the other person. Two people can
+        // share a name (two Beth Jones, QA B-08): the rule then keeps this
+        // person apart from both, rather than from whichever came last.
+        $byName = $this->staff->groupBy('name');
         $this->noPair = [];
 
         foreach ($this->staff as $person) {
             foreach ($person->staffRules->where('rule_type', 'NO_PAIR') as $rule) {
-                if ($other = $byName->get($rule->value_text)) {
+                foreach ($byName->get($rule->value_text, collect()) as $other) {
+                    if ($other->id === $person->id) {
+                        continue;
+                    }
                     $this->noPair[$person->id][] = $other->id;
                     $this->noPair[$other->id][] = $person->id;
                 }
@@ -1071,14 +1077,16 @@ class ScheduleEditor
             $impact[] = ['tag' => 'Must', 'cls' => 'bad', 'text' => $e];
         }
 
+        $short = $this->shortRuns($before, $after, $day, $date);
+        foreach ($short as $s) {
+            $impact[] = ['tag' => 'Short', 'cls' => 'bad', 'text' => $s['room'].' drops below ratio '.$s['when'].' ('.$s['have'].' of '.$s['need'].' staff).'];
+        }
+
         foreach (self::rooms() as $room) {
             $b4 = $this->cover($before, $day, $date, $room);
             $af = $this->cover($after, $day, $date, $room);
             $n = count($af['have']);
 
-            foreach ($this->runs(array_map(fn ($i) => $af['have'][$i] < $af['need'][$i] && $b4['have'][$i] >= $b4['need'][$i], range(0, $n - 1))) as $run) {
-                $impact[] = ['tag' => 'Short', 'cls' => 'bad', 'text' => $room.' drops below ratio '.$this->runText($run).' ('.$af['have'][$run[0]].' of '.$af['need'][$run[0]].' staff).'];
-            }
             foreach ($this->runs(array_map(fn ($i) => $b4['have'][$i] < $b4['need'][$i] && $af['have'][$i] >= $af['need'][$i], range(0, $n - 1))) as $run) {
                 $impact[] = ['tag' => 'Fixed', 'cls' => 'ok', 'text' => 'Fills the '.$room.' gap '.$this->runText($run).'.'];
             }
@@ -1114,10 +1122,42 @@ class ScheduleEditor
             'opts' => array_map(fn ($o) => ['k' => $o['k'], 'label' => $o['label'], 'on' => $o['k'] === $p['opt']], $p['opts']),
             'opt' => $p['opt'],
             'impact' => $impact,
-            'blocked' => $errors !== [],
+            // A Must rule blocks any change; a room left short blocks a move
+            // (QA, 22 Dec 2026). Over and Prefer are only reported.
+            'blocked' => $errors !== [] || ($p['kind'] === 'move' && $short !== []),
+            'blockedReason' => $errors !== [] ? 'Blocked by a Must rule.' : (($p['kind'] === 'move' && $short !== []) ? $this->shortMoveMessage($short) : null),
             'applyLabel' => match ($p['kind']) { 'add' => 'Add shift', 'move' => 'Move', 'trim' => 'Keep', default => 'Remove' },
             'kind' => $p['kind'],
         ];
+    }
+
+    /**
+     * Every stretch where a room goes below ratio because of a change (it had
+     * enough before, not after).
+     *
+     * @return list<array{room: string, when: string, have: int, need: int}>
+     */
+    private function shortRuns(array $before, array $after, string $day, string $date): array
+    {
+        $out = [];
+
+        foreach (self::rooms() as $room) {
+            $b4 = $this->cover($before, $day, $date, $room);
+            $af = $this->cover($after, $day, $date, $room);
+            $n = count($af['have']);
+
+            foreach ($this->runs(array_map(fn ($i) => $af['have'][$i] < $af['need'][$i] && $b4['have'][$i] >= $b4['need'][$i], range(0, $n - 1))) as $run) {
+                $out[] = ['room' => $room, 'when' => $this->runText($run), 'have' => $af['have'][$run[0]], 'need' => $af['need'][$run[0]]];
+            }
+        }
+
+        return $out;
+    }
+
+    /** "Can't move: Infant would be below ratio 3p–5p." */
+    private function shortMoveMessage(array $short): string
+    {
+        return 'Can’t move: '.implode('; ', array_map(fn ($s) => $s['room'].' would be below ratio '.$s['when'], $short)).'.';
     }
 
     /** This person's minutes across the week, with one day replaced. */
@@ -1146,6 +1186,12 @@ class ScheduleEditor
 
         if ($errors !== []) {
             throw new \DomainException('Blocked by a Must rule: '.implode(' ', $errors));
+        }
+
+        // A move that leaves a room below ratio is not saved (QA, 22 Dec 2026),
+        // checked here as well as greyed out on the screen.
+        if ($p['kind'] === 'move' && ($short = $this->shortRuns($before, $p['after'], $day, $date)) !== []) {
+            throw new \DomainException($this->shortMoveMessage($short));
         }
 
         DB::transaction(function () use ($weekStart, $day, $date, $p) {
@@ -1251,7 +1297,7 @@ class ScheduleEditor
             $target = $person->weeklyHours();
             $rows[] = [
                 'id' => $person->id,
-                'name' => $person->name,
+                'name' => $person->distinctName(),
                 'role' => ($person->employmentLabel() === 'Not set' ? 'Type not set' : $person->employmentLabel()).($this->hasRule($person, 'CAN_OPEN') ? ' · opens' : ''),
                 'days' => $days,
                 'hrs' => rtrim(rtrim(number_format($minutes / 60, 1), '0'), '.').' h',

@@ -49,13 +49,28 @@ class Person extends Model implements AuthenticatableContract
         'ssn' => 'encrypted',
         'locked_until' => 'datetime',
         'failed_attempts' => 'integer',
+        'app_activated_at' => 'datetime',
     ];
+
+    // Where the parent is with the app (people.app_status). "Expired" is
+    // never stored; see appState().
+    public const APP_NOT_INVITED = 'not_invited';
+
+    public const APP_INVITED = 'invited';
+
+    public const APP_ACTIVE = 'active';
+
+    public const APP_EXPIRED = 'expired';
 
     /** The door's half of the record is never handed to a view, nor is the SSN. */
     protected $hidden = ['pin_index', 'pin_hash', 'ssn'];
 
     protected static function booted(): void
     {
+        // A number put right changes who can use the app: the sidebar's
+        // Parent app badge is counted again on the next page.
+        static::saved(fn () => \App\Services\ParentAppRoster::forgetBadge());
+
         // Every SSN written, added or cleared, is a line in the activity log.
         static::saved(function (self $person) {
             if ($person->wasChanged('ssn') || ($person->wasRecentlyCreated && filled($person->ssn))) {
@@ -73,13 +88,40 @@ class Person extends Model implements AuthenticatableContract
     {
         return $this->belongsToMany(Child::class, 'child_people')
             ->using(ChildPerson::class)
-            ->withPivot(['relationship', 'is_guardian', 'can_pickup', 'is_emergency', 'priority', 'restriction', 'source'])
+            ->withPivot(['relationship', 'is_guardian', 'can_pickup', 'is_emergency', 'priority', 'restriction', 'source', 'is_primary', 'can_view_in_app', 'custody_notes'])
             ->withTimestamps();
     }
 
     public function links(): HasMany
     {
         return $this->hasMany(ChildPerson::class);
+    }
+
+    /** Every invite texted to them, for any child, newest first. */
+    public function invites(): HasMany
+    {
+        return $this->hasMany(ParentInvite::class)->latest('created_at')->latest('id');
+    }
+
+    /**
+     * Not invited, Invited, Active or Expired — the badge on the child card.
+     * Expired is Invited whose newest invite has run out (or was cancelled
+     * without a new one); a parent who has signed in is Active whatever
+     * their invites say.
+     */
+    public function appState(?ParentInvite $latest = null): string
+    {
+        if ($this->app_status === self::APP_ACTIVE || $this->app_activated_at !== null) {
+            return self::APP_ACTIVE;
+        }
+
+        if ($this->app_status !== self::APP_INVITED) {
+            return self::APP_NOT_INVITED;
+        }
+
+        $latest ??= $this->invites()->first();
+
+        return $latest && $latest->state() === ParentInvite::VALID ? self::APP_INVITED : self::APP_EXPIRED;
     }
 
     /** Their parent-app username, password and photo, once they have set one up. */

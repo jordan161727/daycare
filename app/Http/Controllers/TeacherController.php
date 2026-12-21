@@ -9,13 +9,13 @@ use App\Models\StaffRule;
 use App\Models\TimePunch;
 use App\Models\User;
 use App\Services\ClassroomAssignment;
+use App\Services\LoginTypes;
 use App\Services\TemporaryPassword;
 use App\Services\TimeClock;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 
 class TeacherController extends Controller
 {
@@ -117,7 +117,12 @@ class TeacherController extends Controller
 
     public function create()
     {
-        return view('teachers.create', ['teacher' => new User(), 'classrooms' => $this->classrooms()]);
+        // Every staff name on file, for the form's "already on the team" hint while typing (QA B-08).
+        $sameNames = User::query()->whereIn('role', ['teacher', 'admin'])->get(['id', 'name', 'classroom', 'job_role', 'email'])
+            ->mapWithKeys(fn (User $u) => [mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $u->name))) => $this->staffSummary($u)])
+            ->all();
+
+        return view('teachers.create', ['teacher' => new User(), 'classrooms' => $this->classrooms(), 'sameNames' => $sameNames]);
     }
 
     /**
@@ -132,6 +137,18 @@ class TeacherController extends Controller
     public function store(Request $request)
     {
         $data = $this->validatedData($request);
+
+        // QA round 7, B-08: two "Beth Jones" on the team. Same names are
+        // allowed — two people can share one — but the director is asked
+        // first, so a double-click or a re-entry doesn't open a second
+        // account by accident. Ticking "a different person" saves.
+        if (! $request->boolean('confirm_same_name') && ($twin = $this->sameNameStaff($data['name']))) {
+            return back()->withInput($request->except(['password', 'password_confirmation']))->withErrors([
+                'same_name' => "There's already a {$twin->name} on the team ({$this->staffSummary($twin)}). Tick below if this is a different person.",
+            ]);
+        }
+
+        $loginType = $this->pullLoginType($data);
         $temporary = null;
 
         if (! isset($data['password'])) {
@@ -141,6 +158,7 @@ class TeacherController extends Controller
         }
 
         $teacher = User::create($data);
+        \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user());
 
         // Land on the new person's page in the Staff module (the sidebar's
         // Staff), not the older roster at /teachers — 26 Oct 2026.
@@ -174,7 +192,12 @@ class TeacherController extends Controller
     public function update(Request $request, User $teacher)
     {
         abort_unless($teacher->role === 'teacher', 404);
-        $teacher->update($this->validatedData($request, $teacher));
+        $data = $this->validatedData($request, $teacher);
+        $loginType = $this->pullLoginType($data);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($teacher, $data, $loginType, $request) {
+            $teacher->update($data);
+            \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+        });
 
         return redirect()->route('staff.show', $teacher)->with('success', 'Teacher account updated successfully.');
     }
@@ -185,6 +208,23 @@ class TeacherController extends Controller
         $teacher->delete();
 
         return redirect()->route('staff.index')->with('success', 'Teacher account deleted successfully.');
+    }
+
+    /** A staff account already named this, spaces and case ignored, or null. */
+    private function sameNameStaff(string $name): ?User
+    {
+        $name = mb_strtolower(preg_replace('/\s+/u', ' ', trim($name)));
+
+        return User::query()
+            ->whereIn('role', ['teacher', 'admin'])
+            ->get(['id', 'name', 'classroom', 'job_role', 'email'])
+            ->first(fn (User $u) => mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $u->name))) === $name);
+    }
+
+    /** "S-0057 · PreK · Assistant · beth@…", so the director can tell who's meant. */
+    private function staffSummary(User $u): string
+    {
+        return collect([$u->staffId(), $u->classroom, $u->job_role, $u->email])->filter()->implode(' · ');
     }
 
     private function classrooms()
@@ -204,9 +244,9 @@ class TeacherController extends Controller
 
         // Twelve characters at least, checked here and not only in the
         // browser (QA #43, 12 Nov 2026).
-        $passwordRules = $settingByHand
-            ? ['required', 'string', Password::defaults(), 'confirmed']
-            : ['nullable', 'string', Password::defaults(), 'confirmed'];
+        // The shared rule (App\Support\NewPassword) — the same as every other
+        // form that sets a password.
+        $passwordRules = \App\Support\NewPassword::rules($teacher, $settingByHand);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -220,6 +260,23 @@ class TeacherController extends Controller
             // defaults for anything left blank.
             'employment' => ['nullable', Rule::in(StaffRule::EMPLOYMENT)],
             'job_role' => ['nullable', Rule::in(User::JOB_ROLES)],
+            // What they sign in as. Director makes an admin, so only the
+            // owner may choose it — refused here, before anything is saved.
+            // The other workspaces they may pick at sign-in (App\Services\StaffRoles).
+            // Chores, Kitchen, Director (App\Services\StaffRoles::WORKSPACES);
+            // Director only from the director — refused before anything is saved.
+            'allowed_roles' => ['nullable', 'array'],
+            'allowed_roles.*' => [Rule::in(\App\Services\StaffRoles::WORKSPACES), function ($attribute, $value, $fail) use ($request) {
+                if ($value === 'director' && $request->boolean('director_shown') && ! LoginTypes::canGrantDirector($request->user())) {
+                    $fail('Only the director can give someone a Director login.');
+                }
+            }],
+            'classroom_teacher' => ['nullable', 'boolean'],
+            'login_type' => ['nullable', Rule::in(LoginTypes::options()), function ($attribute, $value, $fail) use ($request) {
+                if ($value === 'director' && ! LoginTypes::canGrantDirector($request->user())) {
+                    $fail('Only the director can give someone a Director login.');
+                }
+            }],
             'department_id' => ['nullable', 'exists:departments,id'],
             'title' => ['nullable', Rule::in(ClassroomAssignment::rooms())],
             'legal_name' => ['nullable', 'string', 'max:255'],
@@ -234,7 +291,7 @@ class TeacherController extends Controller
             'pay_rate' => ['nullable', 'numeric', 'min:0', 'max:999999'],
             'evaluation_score' => ['nullable', 'numeric', 'min:0', 'max:5'],
             'staff_notes' => ['nullable', 'string', 'max:2000'],
-        ]);
+        ], \App\Support\NewPassword::messages());
 
         $data['direct_deposit'] = $request->boolean('direct_deposit');
 
@@ -255,6 +312,15 @@ class TeacherController extends Controller
         $data['classroom'] = $data['classrooms'][0] ?? null;
 
         return $data;
+    }
+
+    /** The login type is applied after the save (LoginTypes), never mass-assigned. */
+    private function pullLoginType(array &$data): ?string
+    {
+        $type = $data['login_type'] ?? null;
+        unset($data['login_type'], $data['allowed_roles'], $data['classroom_teacher']);
+
+        return $type;
     }
 
     private function normalizeAssignedClassrooms(array $classrooms): array

@@ -168,6 +168,11 @@ class ChildrenSheet implements FromCollection, WithHeadings, WithMapping, WithSt
             'Enrollment note',
             'Health',
             'Custody note',
+            // December 2026: the packet's permissions, one line each.
+            'Permissions',
+            'About the child',
+            // December 2026: the Billing card. No balance: there is no ledger yet.
+            'Billing account', 'Who pays', 'Parent share', 'Weekly tuition', 'Security deposit', 'Credit days',
         ];
     }
 
@@ -252,6 +257,19 @@ class ChildrenSheet implements FromCollection, WithHeadings, WithMapping, WithSt
                 $child->health('medication') ? 'Medication: '.$child->health('medication') : null,
             ])->filter()->implode("\n"),
             $child->custody_note,
+            collect($child->permissionList())->map(fn (array $p) => $p['label'].': '
+                .match ($p['answer']) { 'yes' => 'Allowed', 'no' => 'Not allowed', default => 'Not asked yet' }
+                .($p['signed_on'] ? ' (signed '.$p['signed_on'].')' : '')
+                .($p['detail'] ? ' — '.$p['detail'] : ''))
+                ->implode("\n"),
+            collect(Child::aboutQuestions())->map(fn (array $q, string $key) => $child->about($key) !== null ? $q['label'].': '.$child->about($key) : null)
+                ->filter()->implode("\n"),
+            $child->billingAccount?->number,
+            Child::PAY_TYPES[$child->payType()],
+            $child->parent_share,
+            $child->weekly_tuition,
+            $child->security_deposit,
+            $child->credit_days,
         ];
     }
 

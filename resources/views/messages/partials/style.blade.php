@@ -50,7 +50,29 @@
     .ch .thumb .cap { position: absolute; left: 6px; bottom: 5px; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
     .ch .thumb .rm { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
     .ch .inp.ta { border-radius: 12px; min-height: 44px; padding: 10px 12px; resize: none; }
-    .ch .famrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: #f7f9fd; border: 1px solid #b9d6f5; border-radius: 10px; flex-wrap: wrap; }
+    .ch .famrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 14px 16px; background: #f5f6fa; border: 1px solid #e7e9f0; border-radius: 12px; }
+    .dark .ch .famrow { background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .12); }
+    /* One chip per contact, tagged with how the message reaches them (9 Dec 2026). */
+    .ch .who { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ch .who-p { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: #3b4252; background: #fff; border: 1px solid #e3e6ee; border-radius: 999px; padding: 4px 6px 4px 11px; white-space: nowrap; }
+    .dark .ch .who-p { background: rgb(30 41 59); color: #e2e8f0; border-color: rgb(255 255 255 / .15); }
+    .ch .who-p em { font-style: normal; font-size: 10.5px; font-weight: 700; border-radius: 999px; padding: 1px 7px; }
+    .ch .who-p .b-app { background: #dcf3e5; color: #15803d; }
+    .ch .who-p .b-text { background: #fef3c7; color: #92400e; }
+    .ch .who-p .b-setup { background: #fdecef; color: #be123c; }
+    .ch .who-p .b-never, .ch .who-p .b-none { background: #eef0f4; color: #8a90a0; }
+    /* The Urgent switch beside Send. */
+    .ch .urg { font: inherit; font-size: 14px; font-weight: 600; color: #1c2130; display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 14px; border: 1px solid #d8dce6; border-radius: 12px; background: #fff; cursor: pointer; }
+    .ch .urg-sw { width: 34px; height: 20px; border-radius: 999px; background: #d6dae3; position: relative; transition: background .15s; flex: none; }
+    .ch .urg-sw i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s; }
+    .ch .urg.on { border-color: #fca5a5; background: #fff5f5; color: #b91c1c; }
+    .ch .urg.on .urg-sw { background: #dc2626; } .ch .urg.on .urg-sw i { left: 16px; }
+    .dark .ch .urg { background: rgb(30 41 59); color: #e2e8f0; border-color: rgb(255 255 255 / .15); }
+    /* "The parent app isn't set up yet" pop-up. */
+    .msg-pop-back { position: fixed; inset: 0; z-index: 60; background: rgb(15 23 42 / .45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .ch .msg-pop { width: 100%; max-width: 480px; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+    .ch .urg-tag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #b91c1c; background: #fee2e2; border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
     .ch .pick { font: inherit; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; color: #1c2130; display: flex; flex-direction: column; gap: 2px; }
     .ch .pick:hover { background: #f2f4f9; }
+    .ch .linkish { font: inherit; font-size: 12.5px; font-weight: 600; border: 0; background: none; padding: 0 0 0 6px; color: #1b5e91; cursor: pointer; text-decoration: underline; }
 </style>

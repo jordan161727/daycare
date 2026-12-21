@@ -64,8 +64,9 @@ class TabletLayoutTest extends TestCase
         // In rem, like every width in the grid, so the table grows with the
         // text rather than holding a fixed pixel count while the words inside
         // it get bigger. It narrowed when the Hours column stopped carrying
-        // "7:00 AM – 5:05 PM" on one line and began stacking the two times.
-        $this->assertStringContainsString('min-w-[72rem]', $html);
+        // "7:00 AM – 5:05 PM" on one line and began stacking the two times,
+        // and again when DOB and Age moved under the name so Friday fits.
+        $this->assertStringContainsString('min-w-[63rem]', $html);
         $this->assertStringNotContainsString('min-w-[1290px]', $html);
     }
 
@@ -92,8 +93,8 @@ class TabletLayoutTest extends TestCase
 
         // The roster names them as the Phase 2 mock-up does (Child, Room);
         // the order is the same on both.
-        $this->actingAs($this->admin)->get(route('children.index'))->assertOk()->assertSeeInOrder(['LAN', 'Child', 'Room', 'DOB', 'Age']);
-        $this->actingAs($this->admin)->get(route('attendance.classic'))->assertOk()->assertSeeInOrder(['LAN', 'Student', 'Classroom', 'DOB', 'Age']);
+        $this->actingAs($this->admin)->get(route('children.index'))->assertOk()->assertSeeInOrder(['LAN', 'Child', 'Room', 'Age', 'Schedule', 'Record']);
+        $this->actingAs($this->admin)->get(route('attendance.classic'))->assertOk()->assertSeeInOrder(['LAN', 'Student', 'Classroom', 'Hours']);
     }
 
     /**

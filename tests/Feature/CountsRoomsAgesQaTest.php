@@ -58,8 +58,9 @@ class CountsRoomsAgesQaTest extends TestCase
 
     public function test_scheduled_today_is_the_same_before_and_after_the_week_is_opened(): void
     {
-        // Last week: Tia is registered for Mondays; Rex for Tuesdays but
-        // dropped in last Monday, so opening this week ticks his Monday too.
+        // Last week: Tia is registered for Mondays; Rex for Tuesdays, and
+        // dropped in last Monday. A drop-in does not book next Monday: booked
+        // days follow the record (QA, Dec 2026).
         $this->travelTo(Carbon::parse(self::LAST_MONDAY.' 09:00:00', $this->tz));
         $tia = $this->child('Tia', 'Toddler', '2024-06-01', [1]);
         $rex = $this->child('Rex', 'Toddler', '2024-06-01', [2]);
@@ -77,9 +78,9 @@ class CountsRoomsAgesQaTest extends TestCase
         $this->assertGreaterThan(0, ScheduleSlot::where('week_start', self::MONDAY)->count());
         $after = app(DashboardSnapshot::class)->for($this->admin, wholeBuilding: true);
 
-        $this->assertSame(2, $before['scheduled'], 'before the week is opened');
-        $this->assertSame(2, $after['scheduled'], 'after the week is opened');
-        $this->assertSame([$tia->id => true, $rex->id => true], RoomCounts::bookedOn(collect([$tia, $rex]), self::MONDAY));
+        $this->assertSame(1, $before['scheduled'], 'before the week is opened');
+        $this->assertSame(1, $after['scheduled'], 'after the week is opened');
+        $this->assertSame([$tia->id => true, $rex->id => false], RoomCounts::bookedOn(collect([$tia, $rex]), self::MONDAY));
     }
 
     public function test_an_active_child_who_has_not_started_is_not_enrolled_on_any_page(): void
@@ -151,7 +152,8 @@ class CountsRoomsAgesQaTest extends TestCase
     {
         $kid = $this->child('Ned', 'Toddler', '2024-06-01', [2]);
         app(WeekSchedule::class)->open(self::MONDAY, $this->admin);
-        ScheduleSlot::where('child_id', $kid->id)->whereDate('slot_date', self::MONDAY)->update(['is_scheduled' => true]);
+        // Ticked by hand on the register, as the register marks it (QA, 15 Dec 2026).
+        ScheduleSlot::where('child_id', $kid->id)->whereDate('slot_date', self::MONDAY)->update(['is_scheduled' => true, 'overridden' => true]);
 
         $stats = $this->actingAs($this->admin)->get(route('check-in.index'))->viewData('stats');
         $this->assertSame(1, $stats['awaited']);

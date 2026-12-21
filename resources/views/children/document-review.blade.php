@@ -3,7 +3,7 @@
 @section('content')
 <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
     <div class="min-w-0">
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Daycare management</p>
+        <p class="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">{{ $appName }}</p>
         <h1 class="text-xl font-bold tracking-tight sm:text-2xl">Review imported details</h1>
     </div>
     <div class="flex items-center gap-2">
@@ -18,7 +18,7 @@
 </div>
 @if(session('success'))<p class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">{{ session('success') }}</p>@endif
 @if(filled(session('unread_documents')))<p class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">Could not be read and set aside: {{ implode(', ', session('unread_documents')) }}. Rescan and upload again.</p>@endif
-<p class="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Compare each field against the document on the right. Fields tagged <span class="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">From form</span> were filled in from the upload — correct anything the extractor misread before saving.</p>
+<p class="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Compare each field against the document on the right. Fields tagged <span class="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">From form</span> were filled in from the upload — correct anything the extractor misread before saving. Fields marked <span class="font-semibold text-amber-700 dark:text-amber-300">Not on the form — check this</span> were looked for and not found: they are left empty for you to fill.</p>
 
 <div class="mt-4 grid items-start gap-4 lg:grid-cols-2">
     <div class="order-2 min-w-0 lg:order-1">
@@ -28,6 +28,7 @@
             'child' => null,
             'submit' => 'Save child',
             'extracted' => $extracted,
+            'notOnForm' => $notOnForm,
             'nextLan' => $nextLan,
             'importToken' => $token,
         ])

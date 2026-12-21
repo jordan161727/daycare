@@ -32,7 +32,95 @@ use Illuminate\Support\Str;
  */
 class Messaging
 {
-    public function __construct(private Texter $texter, private ParentPortal $portal) {}
+    public function __construct(private Texter $texter, private ParentPortal $portal, private ParentOnboarding $onboarding) {}
+
+    /**
+     * Whether a message to this child's family would reach anybody: someone
+     * linked with Texts ticked, no restriction, no STOP and a mobile number.
+     * Nobody, and a message is refused rather than saved for no one
+     * (24 Nov 2026).
+     */
+    public function reachable(Child $child): bool
+    {
+        return $this->recipientsFor($child)['gets'] !== [];
+    }
+
+    /** The refusal when nobody in a child's family gets texts. */
+    public static function nobodyFor(Child $child): string
+    {
+        return 'Nobody in '.$child->first_name.'’s family gets texts. Tick Texts for a parent on '
+            .$child->first_name.'’s record (Family & pick-up), then send again.';
+    }
+
+    /* ---------------------------------------------------------------
+     * Who it reaches through the app (27 Nov 2026)
+     *
+     * "Message parents" on a child goes to the app unless the office
+     * chooses "Send as text instead": the child's App parent (AppParent),
+     * once they have joined — a parent who joined with an invite code
+     * and has no cell counts. Nobody on the app, and nothing is sent; it
+     * never falls back to a text by itself.
+     * --------------------------------------------------------------- */
+
+    public const VIA_APP = 'app';
+
+    public const VIA_TEXT = 'text';
+
+    /** On the app: joined, whatever their invites say (Person::appState). */
+    public static function onApp(?Person $person): bool
+    {
+        return $person !== null && ($person->app_status === Person::APP_ACTIVE || $person->app_activated_at !== null);
+    }
+
+    /**
+     * One child's contacts, sorted into who sees the message in the app
+     * and who doesn't, with why.
+     *
+     * @return array{gets: list<array{person_id: int, name: string, rel: string}>, skipped: list<array{name: string, rel: string, why: string}>}
+     */
+    public function appRecipientsFor(Child $child): array
+    {
+        $links = $child->personLinks()->with('person')->get();
+        $app = AppParent::of($links)['link'];
+        $gets = [];
+        $skipped = [];
+
+        foreach ($links as $link) {
+            $person = $link->person;
+
+            if (! $person) {
+                continue;
+            }
+
+            $rel = $link->relationship ?: 'Contact';
+            $why = match (true) {
+                filled($link->restriction) => 'restricted — '.Str::limit($link->restriction, 40),
+                $app?->id !== $link->id => 'not the app parent',
+                ! self::onApp($person) => 'hasn’t set up the app',
+                default => null,
+            };
+
+            if ($why) {
+                $skipped[] = ['name' => $person->name, 'rel' => $rel, 'why' => $why];
+            } else {
+                $gets[] = ['person_id' => $person->id, 'name' => $person->name, 'rel' => $rel];
+            }
+        }
+
+        return ['gets' => $gets, 'skipped' => $skipped];
+    }
+
+    public function reachableByApp(Child $child): bool
+    {
+        return $this->appRecipientsFor($child)['gets'] !== [];
+    }
+
+    /** The refusal when nobody in a child's family is on the app. */
+    public static function nobodyOnAppFor(Child $child): string
+    {
+        return 'Nobody in '.$child->first_name.'’s family uses the '.config('daycare.parent_app.name').' app yet. '
+            .'Ask the director for an invite code for '.$child->first_name.'’s app parent.';
+    }
 
     /* ---------------------------------------------------------------
      * Who gets a text
@@ -249,6 +337,15 @@ class Messaging
                 : ($m->person?->name ?? 'Parent');
             $meta = $who.' · '.$this->stamp($m->sent_at ?? $m->created_at);
 
+            // Which parents a family's message went to, by name (24 Nov 2026).
+            $to = $m->isOut() && $kind !== MessageThread::ANNOUNCEMENT && ($m->sent_to ?? []) !== []
+                ? 'To '.collect($m->sent_to)->map(fn ($r) => $r['name'].' ('.$r['rel'].')')->implode(', ')
+                : null;
+
+            if ($to !== null) {
+                $meta .= ' · '.$to;
+            }
+
             if ($m->isOut() && $kind === MessageThread::ANNOUNCEMENT) {
                 $meta .= ' · '.$m->delivered.' delivered'.(count($m->skipped ?? []) ? ' · '.count($m->skipped).' skipped' : '');
             } elseif ($m->isOut() && ($m->media ?? []) !== []) {
@@ -260,8 +357,10 @@ class Messaging
             return [
                 'id' => $m->id,
                 'out' => $m->isOut(),
+                'urgent' => (bool) $m->urgent,
                 'text' => $m->body ?? '',
                 'meta' => $meta,
+                'to' => $to,
                 'media' => collect($m->media ?? [])->map(fn ($x) => [
                     'kind' => $x['kind'] ?? 'photo',
                     'label' => ($x['kind'] ?? 'photo') === 'video' ? 'Video' : 'Photo',
@@ -314,13 +413,41 @@ class Messaging
      * Sending
      * --------------------------------------------------------------- */
 
-    /** One family, about one child. */
-    public function sendToFamily(Child $child, string $kind, ?string $body, array $media, User $by): Message
+    /**
+     * One family, about one child — by text (the parents with Texts
+     * ticked), or through the app alone (the App parent, once joined).
+     */
+    public function sendToFamily(Child $child, string $kind, ?string $body, array $media, User $by, string $via = self::VIA_TEXT, bool $urgent = false): Message
     {
         $thread = $this->threadFor($child, $kind, $by);
         $r = $this->recipientsFor($child);
 
-        return $this->deliver($thread, $body, $media, $by, $r['gets'], $r['skipped'], null);
+        if ($via === self::VIA_APP) {
+            $a = $this->appRecipientsFor($child);
+
+            if (! $urgent) {
+                return $this->deliver($thread, $body, $media, $by, $a['gets'], $a['skipped'], null, false);
+            }
+
+            // Urgent (9 Dec 2026): the app as usual, and a text to every
+            // parent with Texts ticked, the App parent included, so it can't
+            // sit unseen in an app nobody has open.
+            $reached = collect($a['gets'])->pluck('name')->merge(collect($r['gets'])->pluck('name'))->all();
+            $skipped = collect($r['skipped'])->reject(fn ($s) => in_array($s['name'], $reached, true))->values()->all();
+
+            $message = $this->deliver($thread, $body, $media, $by, $a['gets'], $skipped, null, false, $r['gets'], true);
+            $this->onboarding->inviteNewRecipients($child, $r['gets'], $by);
+
+            return $message;
+        }
+
+        $message = $this->deliver($thread, $body, $media, $by, $r['gets'], $r['skipped'], null, true, [], $urgent);
+
+        // A parent hearing from the centre for the first time gets an invite
+        // to the app as a text of its own, after the message.
+        $this->onboarding->inviteNewRecipients($child, $r['gets'], $by);
+
+        return $message;
     }
 
     /**
@@ -350,6 +477,7 @@ class Messaging
 
             $families++;
             $message = $this->deliver($this->threadFor($child, MessageThread::ROOM, $by), $body, $media, $by, $r['gets'], $r['skipped'], $key);
+            $this->onboarding->inviteNewRecipients($child, $r['gets'], $by);
             $delivered += $message->delivered;
             $skipped += count($message->skipped ?? []);
             $threadId ??= $message->thread_id;
@@ -368,6 +496,9 @@ class Messaging
         $gets = [];
         $skipped = [];
         $families = 0;
+        // The child each parent is invited for, if this is their first
+        // message: the first of their children the list came to.
+        $childOf = [];
 
         foreach (Child::where('status', 'Active')->get()->filter(fn (Child $child) => $this->canMessage($child)) as $child) {
             $r = $this->recipientsFor($child);
@@ -376,6 +507,7 @@ class Messaging
             }
             foreach ($r['gets'] as $g) {
                 $gets[$g['person_id']] = $g;
+                $childOf[$g['person_id']] ??= $child;
             }
             foreach ($r['skipped'] as $s) {
                 $skipped[$s['name'].'|'.$s['why']] = $s;
@@ -390,6 +522,10 @@ class Messaging
 
         $message = $this->deliver($thread, $body, $media, $by, array_values($gets), array_values($skipped), null);
 
+        foreach (collect($gets)->groupBy(fn ($g) => $childOf[$g['person_id']]->id) as $group) {
+            $this->onboarding->inviteNewRecipients($childOf[$group->first()['person_id']], $group->values()->all(), $by);
+        }
+
         return ['families' => $families, 'delivered' => $message->delivered, 'skipped' => count($message->skipped ?? []), 'thread_id' => $thread->id];
     }
 
@@ -400,11 +536,15 @@ class Messaging
      * first name and the room, an office text with the sender's name — so
      * a parent knows who is talking without a number telling them.
      */
-    private function deliver(MessageThread $thread, ?string $body, array $media, User $by, array $gets, array $skipped, ?string $key): Message
+    private function deliver(MessageThread $thread, ?string $body, array $media, User $by, array $gets, array $skipped, ?string $key, bool $byText = true, array $alsoText = [], bool $urgent = false): Message
     {
         $kind = $thread->kind;
         $line = $kind === MessageThread::ROOM ? config('daycare.messages.classroom_line') : config('daycare.messages.office_line');
         $room = $thread->classroom ?: $thread->child?->classroom;
+
+        // Everybody it reaches, once each: the app list and, when urgent,
+        // the parents texted as well.
+        $named = collect($gets)->merge($alsoText)->unique('person_id')->values()->all();
 
         $message = $thread->messages()->create([
             'direction' => Message::OUT,
@@ -413,10 +553,16 @@ class Messaging
             'media' => $media ?: null,
             'broadcast_key' => $key,
             'skipped' => $skipped ?: null,
+            // Who it went to, by name — never the numbers.
+            'sent_to' => array_map(fn ($g) => ['name' => $g['name'], 'rel' => $g['rel']], $named) ?: null,
             'sent_at' => now(),
+            'urgent' => $urgent,
         ]);
 
         $text = trim((string) $body);
+        if ($urgent && $text !== '') {
+            $text = 'URGENT: '.$text;
+        }
         $signature = $kind === MessageThread::ROOM
             ? '— '.Str::before($by->name, ' ').' · '.$room
             : '— '.$by->name.' · '.config('daycare.company.name');
@@ -437,17 +583,24 @@ class Messaging
         // parent with the app on a phone hears by push alone and is counted
         // as reached; everybody else is texted as before.
         $appOnly = [];
-        if (config('daycare.parent_app.replaces_sms')) {
+        if (! $byText) {
+            // Through the app: everybody on the list hears by the app, and an
+            // urgent one is texted to the parents with Texts ticked as well.
+            $appOnly = array_column($gets, 'person_id');
+            $gets = $alsoText;
+        } elseif (config('daycare.parent_app.replaces_sms')) {
             $appOnly = ParentDevice::whereIn('person_id', array_column($gets, 'person_id'))->pluck('person_id')->unique()->all();
             $gets = array_values(array_filter($gets, fn ($g) => ! in_array($g['person_id'], $appOnly, true)));
         }
 
-        $delivered = count($appOnly);
+        // Counted once per person: the App parent texted as well is one reached.
+        $reached = array_flip($appOnly);
         foreach ($gets as $g) {
             if ($this->texter->send(Texter::e164($line) ?? $line, Texter::e164($g['phone']), $full, $photos)) {
-                $delivered++;
+                $reached[$g['person_id']] = true;
             }
         }
+        $delivered = count($reached);
 
         $message->update(['delivered' => $delivered]);
         $thread->forceFill(['last_message_at' => now()])->save();
@@ -487,7 +640,7 @@ class Messaging
         $person = Person::whereNotNull('cell')->get()->first(fn (Person $p) => substr(Person::digits($p->cell), -10) === $digits);
 
         if (! $person) {
-            Log::info('[sms] reply from an unknown number '.$from.' ignored.');
+            Texter::note('info', '[sms] reply from an unknown number '.$from.' ignored.');
 
             return null;
         }
@@ -496,23 +649,36 @@ class Messaging
 
         if (in_array($word, ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'], true)) {
             $person->forceFill(['texts_stopped_at' => now()])->save();
+            Texter::note('info', '[sms] '.$from.' ('.$person->name.') replied '.$word.': no more texts to them.');
 
             return null;
         }
 
         if (in_array($word, ['START', 'YES', 'UNSTOP'], true)) {
             $person->forceFill(['texts_stopped_at' => null])->save();
+            Texter::note('info', '[sms] '.$from.' ('.$person->name.') replied '.$word.': texts back on.');
 
             return null;
         }
 
-        $office = substr(Person::digits($to), -10) === substr(Person::digits((string) config('daycare.messages.office_line')), -10);
+        $line = fn ($n) => substr(Person::digits((string) $n), -10);
+        $office = $line($to) === $line(config('daycare.messages.office_line'));
         $kind = $office ? MessageThread::OFFICE : MessageThread::ROOM;
 
         $children = ChildPerson::where('person_id', $person->id)->with('child')->get()
             ->map(fn ($l) => $l->child)->filter(fn ($c) => $c && $c->status === 'Active')->values();
 
-        $thread = MessageThread::where('kind', $kind)->whereIn('child_id', $children->pluck('id'))->orderByDesc('last_message_at')->first();
+        // One number for both lines (9 Dec 2026): the line can't say which
+        // conversation, so the reply goes to the family's newest Room or
+        // Office one, and with neither to Office, where teachers can't see a
+        // reply that may be private.
+        $shared = $line(config('daycare.messages.office_line')) === $line(config('daycare.messages.classroom_line'));
+        if ($shared) {
+            $thread = MessageThread::whereIn('kind', [MessageThread::ROOM, MessageThread::OFFICE])->whereIn('child_id', $children->pluck('id'))->orderByDesc('last_message_at')->first();
+            $kind = $thread?->kind ?? MessageThread::OFFICE;
+        } else {
+            $thread = MessageThread::where('kind', $kind)->whereIn('child_id', $children->pluck('id'))->orderByDesc('last_message_at')->first();
+        }
 
         if (! $thread) {
             $child = $children->first();
@@ -530,6 +696,8 @@ class Messaging
         ]);
 
         $thread->forceFill(['last_message_at' => now()])->save();
+        Texter::note('info', '[sms] reply from '.$from.' ('.$person->name.') to '.$to.' → '.MessageThread::KINDS[$thread->kind].' conversation #'.$thread->id
+            .($thread->child ? ' ('.$thread->child->displayName().')' : '').($mediaUrls ? ' · '.count($mediaUrls).' photo(s)' : '').($shared ? ' · shared line, newest conversation' : ''));
 
         return $message;
     }

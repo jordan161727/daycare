@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Teacher Attendance')
 @section('content')
+<x-old-browser-banner />
 <x-alert-styles />
 {{--
     The door screen, as a grid.
@@ -225,7 +226,7 @@
             {{-- The number somebody is actually chasing at half past eight:
                  booked today and not here yet. "Not in" counts the whole
                  roll, most of whom were never coming. --}}
-            <span x-show="{{ $stats['awaited'] }} > 0" x-cloak class="text-sky-600 dark:text-sky-400"><b>{{ $stats['awaited'] }}</b> awaited</span>
+            <span x-show="awaited > 0" x-cloak class="text-sky-600 dark:text-sky-400"><b x-text="awaited">{{ $stats['awaited'] }}</b> awaited</span>
             <span x-show="counts.sick > 0" x-cloak class="text-amber-600 dark:text-amber-400"><b x-text="counts.sick"></b> sick</span>
             <span class="text-rose-600 dark:text-rose-400"><b x-text="{{ $stats['enrolled'] }} - counts.in"></b> not in</span>
         </p>
@@ -316,6 +317,12 @@
                     <span class="ml-1.5 opacity-70 tabular-nums" x-text="tally(chip.room).in + '/' + tally(chip.room).total"></span>
                 </button>
             </template>
+
+            {{-- The sync (11 Dec 2026): when this screen last caught up with
+                 the other devices, and a plain word when it cannot. --}}
+            <span class="ml-auto self-center text-xs tabular-nums" data-sync-status x-cloak x-show="syncedAt || syncFailed"
+                  :class="syncFailed ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'"
+                  x-text="syncFailed ? 'Not connected — counts as of ' + syncLabel() : 'Live · updated ' + syncLabel()"></span>
 
             {{-- Parked (Jordan, 26 Oct 2026): the "With comments only"
                  chip is off the page for now; the filter's state stays in
@@ -980,6 +987,89 @@ function dayPicker() { return {
 <script>
 function checkInGrid() { return {
     rows: @js($rows->keyBy('id')),
+
+    /*
+     * The sync (11 Dec 2026). Every count here is worked out from `rows`, and
+     * `rows` used to be only what the page was drawn with: a browser left
+     * open read 9 in Toddler while the iPad that had checked in two more
+     * read 11. So the page asks the server for the same rows again every
+     * few seconds, and the moment it is looked at again (tab, tablet woken,
+     * back online), and swaps them in. A child whose dialog is open, or a
+     * save under way, waits for the next round: a sync never writes over
+     * what somebody is in the middle of.
+     */
+    awaited: @js($stats['awaited']),
+    syncedAt: null,
+    syncFailed: false,
+    syncing: false,
+    syncEvery: 15000,
+
+    init() {
+        this.syncedAt = new Date();
+        // When any device saves anything, the layout's live sync calls this
+        // instead of redrawing the page (resources/js/live-sync.js).
+        window.liveSyncRefresh = async () => {
+            await this.sync();
+            if (this.syncFailed) throw new Error('sync failed');
+        };
+        setInterval(() => this.sync(), this.syncEvery);
+        document.addEventListener('visibilitychange', () => { if (! document.hidden) this.sync(); });
+        window.addEventListener('focus', () => this.sync());
+        window.addEventListener('online', () => this.sync());
+    },
+
+    async sync() {
+        if (this.syncing || this.saving || document.hidden) return;
+        this.syncing = true;
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('sync', '1');
+            const response = await fetch(url, {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+                cache: 'no-store',
+            });
+            if (! response.ok) throw new Error('sync ' + response.status);
+            const data = await response.json();
+            this.applySync(data);
+            this.syncedAt = new Date();
+            this.syncFailed = false;
+        } catch (e) {
+            this.syncFailed = true;
+        } finally {
+            this.syncing = false;
+        }
+    },
+
+    applySync(data) {
+        if (this.saving) return; // a save began while we were asking; next round
+        const fresh = data.rows ?? {};
+        // `child` stays set after the dialog closes; only an open one is busy.
+        const busyId = this.dialogOpen && this.child ? String(this.child.id) : null;
+        const pickedId = this.picker ? String(this.picker.childId ?? '') : null;
+
+        // Gone from the roll (withdrawn, moved out of view): gone here too.
+        Object.keys(this.rows).forEach(id => {
+            if (! (id in fresh) && id !== busyId) delete this.rows[id];
+        });
+
+        // Updated in place, so a card or dialog holding a row keeps holding it.
+        Object.entries(fresh).forEach(([id, row]) => {
+            if (id === busyId || id === pickedId) return;
+            if (this.rows[id]) Object.assign(this.rows[id], row);
+            else this.rows[id] = row;
+        });
+
+        if (typeof data.awaited === 'number') this.awaited = data.awaited;
+        this.dayComments = this.collectDayComments();
+    },
+
+    syncLabel() {
+        return this.syncedAt
+            // The centre's clock, like every other time on the page.
+            ? this.syncedAt.toLocaleTimeString('en-US', { timeZone: this.timezone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
+            : '—';
+    },
     // The rooms in the order the centre says them, youngest first, so the
     // chips drawn here read the same as the ones drawn by the server.
     roomOrder: @js(\App\Services\ClassroomAssignment::rooms()),

@@ -21,6 +21,9 @@ Route::prefix('parent')->name('api.parent.')->group(function () {
     Route::post('/login/verify', [ParentAppController::class, 'verify'])->middleware('throttle:parent-login-verify')->name('login.verify');
     // After the first code, a parent's own username (or mobile number) and password.
     Route::post('/login/password', [ParentAppController::class, 'passwordLogin'])->middleware('throttle:parent-login-password')->name('login.password');
+    // A new parent's invite code, in the app (26 Nov 2026): check it, then choose a login and be signed in.
+    Route::post('/join/check', [\App\Http\Controllers\Api\ParentJoinController::class, 'check'])->middleware('throttle:parent-join')->name('join.check');
+    Route::post('/join', [\App\Http\Controllers\Api\ParentJoinController::class, 'complete'])->middleware('throttle:parent-join-complete')->name('join.complete');
 
     Route::middleware(['auth:sanctum', 'parent', 'throttle:parent-api'])->group(function () {
         Route::post('/logout', [ParentAppController::class, 'logout'])->name('logout');
@@ -35,7 +38,7 @@ Route::prefix('parent')->name('api.parent.')->group(function () {
 
         Route::get('/threads', [ParentAppController::class, 'threads'])->name('threads');
         Route::get('/threads/{thread}', [ParentAppController::class, 'thread'])->whereNumber('thread')->name('thread');
-        Route::post('/threads/{thread}/messages', [ParentAppController::class, 'send'])->whereNumber('thread')->name('send');
+        Route::post('/threads/{thread}/messages', [ParentAppController::class, 'send'])->whereNumber('thread')->name('send')->middleware('send-once');
         Route::post('/threads/{thread}/read', [ParentAppController::class, 'read'])->whereNumber('thread')->name('read');
         // By id, not by LAN as the staff screens address a child.
         Route::post('/children/{child:id}/threads', [ParentAppController::class, 'open'])->whereNumber('child')->name('open');

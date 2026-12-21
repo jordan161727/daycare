@@ -73,13 +73,37 @@ Route::get('/csrf-token', fn () => response()->json(['token' => csrf_token()]))-
 Route::get('/child-care-assistance', [AssistanceController::class, 'index'])->name('assistance.index');
 Route::get('/child-care-assistance/apply', [AssistanceController::class, 'apply'])->name('assistance.apply');
 
+/*
+ * A parent's app invite (24 Nov 2026): public, read-only, rate-limited so the
+ * links cannot be guessed at speed. See InviteController.
+ */
+Route::get('/invite/{token}', [\App\Http\Controllers\InviteController::class, 'show'])
+    ->where('token', '[^/]{1,200}')
+    ->middleware('throttle:30,1')
+    ->name('invite.show');
+
+/*
+ * Joining with an invite code (25 Nov 2026): public. Typing a code is held to
+ * five tries a minute an address ("join" limiter), and ten wrong codes
+ * against one code's link lock it. See JoinController.
+ */
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('/join', [\App\Http\Controllers\JoinController::class, 'form'])->name('join.form');
+    Route::get('/join/account', [\App\Http\Controllers\JoinController::class, 'account'])->name('join.account');
+    Route::get('/join/done', [\App\Http\Controllers\JoinController::class, 'done'])->name('join.done');
+    Route::get('/join/{token}', [\App\Http\Controllers\JoinController::class, 'form'])->where('token', '[A-Za-z0-9_-]{20,100}')->name('join.token');
+});
+Route::post('/join', [\App\Http\Controllers\JoinController::class, 'check'])->middleware('throttle:join')->name('join.check');
+Route::post('/join/complete', [\App\Http\Controllers\JoinController::class, 'complete'])->middleware('throttle:join-complete')->name('join.complete');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'create'])->name('login');
     Route::post('/login', [AuthController::class, 'store'])->name('login.store');
 
     // Forgot password? — an emailed link, see ForgotPasswordController.
     Route::get('/forgot-password', [ForgotPasswordController::class, 'create'])->name('password.request');
-    Route::post('/forgot-password', [ForgotPasswordController::class, 'store'])->middleware('throttle:6,1')->name('password.email');
+    // Throttled inside (auth.reset_throttle), with the same neutral answer either way.
+    Route::post('/forgot-password', [ForgotPasswordController::class, 'store'])->name('password.email');
     Route::get('/reset-password/{token}', [ForgotPasswordController::class, 'edit'])->name('password.reset');
     Route::post('/reset-password', [ForgotPasswordController::class, 'update'])->middleware('throttle:6,1')->name('password.store');
 });
@@ -138,6 +162,8 @@ Route::middleware('throttle:kiosk')->group(function () {
 Route::middleware('throttle:kiosk')->group(function () {
     Route::get('/messages/media', [MessageController::class, 'media'])->name('messages.media');
     Route::post('/sms/inbound', [MessageController::class, 'inbound'])->name('sms.inbound');
+    // Twilio's delivery report for each text (9 Dec 2026): logged, nothing stored.
+    Route::post('/sms/status', [MessageController::class, 'status'])->name('sms.status');
 });
 
 /*
@@ -165,6 +191,16 @@ Route::middleware(['auth', 'password.change'])->group(function () {
 // Choosing your own password. Exempt from the middleware above (see its
 // allow-list), because it is the one screen a brand-new account can reach.
 Route::get('/password/change', [PasswordController::class, 'edit'])->name('password.change');
+
+// "Choose today's role" (Dec 2026, App\Services\StaffRoles): after signing in
+// with more than one allowed role, and from the top bar's Switch role.
+Route::get('/choose-role', [\App\Http\Controllers\RoleController::class, 'show'])->name('choose-role');
+Route::post('/choose-role', [\App\Http\Controllers\RoleController::class, 'store'])->middleware('throttle:10,1')->name('choose-role.store');
+// Switch role (top bar): ends today's role — its role_logs row closed —
+// and goes back to the picker, still signed in. A plain visit only shows
+// the picker; ending the role takes the form's POST.
+Route::post('/switch-role', [\App\Http\Controllers\RoleController::class, 'switch'])->name('switch-role');
+Route::get('/switch-role', fn () => redirect()->route('choose-role'))->name('switch-role.show');
 Route::put('/password/change', [PasswordController::class, 'update'])->name('password.change.update');
 
 Route::get('/dashboard', function () {
@@ -287,7 +323,12 @@ Route::get('/staff-schedule/print', [StaffScheduleController::class, 'print'])->
 
 // Scheduling rules only ever make sense against the person they constrain, so
 // they are nested rather than given a table of their own.
-Route::post('/teachers/{teacher}/rules', [StaffRuleController::class, 'store'])->name('teachers.rules.store');
+// The chores list itself: what the Chores login works through.
+Route::post('/chores', [\App\Http\Controllers\ChoreController::class, 'store'])->name('chores.store');
+Route::put('/chores/{chore}', [\App\Http\Controllers\ChoreController::class, 'update'])->name('chores.update')->whereNumber('chore');
+Route::delete('/chores/{chore}', [\App\Http\Controllers\ChoreController::class, 'destroy'])->name('chores.destroy')->whereNumber('chore');
+
+Route::post('/teachers/{teacher}/rules',[StaffRuleController::class, 'store'])->name('teachers.rules.store');
 Route::put('/teachers/{teacher}/rules/{rule}', [StaffRuleController::class, 'update'])->name('teachers.rules.update');
 Route::delete('/teachers/{teacher}/rules/{rule}', [StaffRuleController::class, 'destroy'])->name('teachers.rules.destroy');
 
@@ -422,6 +463,15 @@ Route::put('/settings/children', [SettingController::class, 'updateChildren'])->
 // Settings → Children → Names: how a child's name reads, for the whole centre (27 Oct 2026).
 Route::put('/settings/names', [SettingController::class, 'updateNames'])->name('settings.names.update');
 Route::get('/settings/administrators', [SettingController::class, 'administrators'])->name('settings.administrators');
+// Taking admin access away, the director's call (QA B-34). See LoginTypes.
+Route::post('/settings/administrators/{user}/remove', [SettingController::class, 'removeAdministrator'])->name('settings.administrators.remove')->whereNumber('user');
+// Roles & permissions (Dec 2026, App\Services\Permissions): what each role
+// gets by default, and one person's changes from the Access tab on their
+// staff record. Saving is the owner's (PermissionController).
+Route::get('/settings/permissions', [\App\Http\Controllers\PermissionController::class, 'index'])->name('settings.permissions');
+Route::put('/settings/permissions', [\App\Http\Controllers\PermissionController::class, 'updateDefaults'])->name('settings.permissions.update');
+Route::get('/settings/permissions/{staff}', [\App\Http\Controllers\PermissionController::class, 'person'])->name('settings.permissions.person')->whereNumber('staff');
+Route::put('/staff/{staff}/permissions', [\App\Http\Controllers\PermissionController::class, 'updateStaff'])->name('staff.permissions.update')->whereNumber('staff');
 
 // Taking a child off every list and putting them back. Director only, like
 // the settings page they are restored from: a teacher may mark a child in
@@ -434,6 +484,7 @@ Route::post('/children/{child}/unarchive', [ChildArchiveController::class, 'unar
 Route::post('/children/{child}/start', [ChildStatusController::class, 'start'])->name('children.start')->whereNumber('child');
 Route::post('/children/{child}/cancel', [ChildStatusController::class, 'cancel'])->name('children.cancel')->whereNumber('child');
 Route::post('/children/{child}/withdraw', [ChildStatusController::class, 'withdraw'])->name('children.withdraw')->whereNumber('child');
+Route::post('/children/{child}/withdraw/cancel', [ChildStatusController::class, 'cancelWithdrawal'])->name('children.withdraw.cancel')->whereNumber('child');
 Route::post('/children/{child}/reenroll', [ChildStatusController::class, 'reenroll'])->name('children.reenroll')->whereNumber('child');
 // Moving a child between rooms moves them between teachers: director only.
 Route::post('/children/{child}/room', [ChildRecordController::class, 'room'])->name('children.room')->whereNumber('child');
@@ -510,15 +561,42 @@ Route::middleware('role:admin,teacher')->group(function () {
      * and what each adult is for the child. Same door as editing the record.
      */
     Route::put('/children/{child}/overview', [ChildRecordController::class, 'overview'])->name('children.overview')->whereNumber('child');
+    // The record's own cards and its photo (Dec 2026 redesign): one way to edit.
+    Route::put('/children/{child}/card/{card}', [ChildRecordController::class, 'card'])->name('children.card')->whereNumber('child')->whereIn('card', ChildRecordController::CARDS);
+    Route::post('/children/{child}/change-photo', [ChildRecordController::class, 'photo'])->name('children.photo.update')->whereNumber('child');
+    Route::post('/children/{child}/billing-account', [ChildRecordController::class, 'billingAccount'])->name('children.billing-account')->whereNumber('child');
+    Route::post('/children/{child}/payments', [ChildRecordController::class, 'storePayment'])->name('children.payments.store')->whereNumber('child');
+    Route::delete('/children/{child}/payments/{entry}', [ChildRecordController::class, 'destroyPayment'])->name('children.payments.destroy')->whereNumber('child')->whereNumber('entry');
     Route::put('/children/{child}/enrollment-note', [ChildRecordController::class, 'enrollmentNote'])->name('children.enrollment-note')->whereNumber('child');
     Route::put('/children/{child}/health', [ChildRecordController::class, 'health'])->name('children.health')->whereNumber('child');
     Route::post('/children/{child}/alerts', [ChildRecordController::class, 'storeAlert'])->name('children.alerts.store')->whereNumber('child');
     Route::delete('/children/{child}/alerts/{index}', [ChildRecordController::class, 'destroyAlert'])->name('children.alerts.destroy')->whereNumber('child')->whereNumber('index');
     Route::put('/children/{child}/alerts/{index}', [ChildRecordController::class, 'updateAlert'])->name('children.alerts.update')->whereNumber('child')->whereNumber('index');
-    // Today's allergies and medical alerts by room, as the Health card promises (QA E3).
-    Route::get('/kitchen-list', [\App\Http\Controllers\KitchenListController::class, 'index'])->name('kitchen.index');
+    // The Kitchen page (Dec 2026): today's meals and snacks, the allergy list
+    // (QA E3, from the children's records), the fridge log and the stock
+    // list. The Kitchen and Director workspaces change it; a teacher reads it.
+    Route::middleware('workspace:kitchen,director,teacher')->group(function () {
+        Route::get('/kitchen', [\App\Http\Controllers\KitchenController::class, 'index'])->name('kitchen.index');
+        Route::put('/kitchen/meals/{slot}', [\App\Http\Controllers\KitchenController::class, 'updateMeal'])->name('kitchen.meals.update')->whereIn('slot', array_keys(\App\Models\KitchenMeal::SLOTS));
+        Route::post('/kitchen/meals/{slot}/served', [\App\Http\Controllers\KitchenController::class, 'toggleServed'])->name('kitchen.meals.served')->whereIn('slot', array_keys(\App\Models\KitchenMeal::SLOTS));
+        Route::post('/kitchen/fridge', [\App\Http\Controllers\KitchenController::class, 'logFridge'])->name('kitchen.fridge.store');
+        Route::patch('/kitchen/fridge/{reading}', [\App\Http\Controllers\KitchenController::class, 'correctFridge'])->name('kitchen.fridge.update')->whereNumber('reading');
+        Route::delete('/kitchen/fridge/{reading}', [\App\Http\Controllers\KitchenController::class, 'removeFridge'])->name('kitchen.fridge.destroy')->whereNumber('reading');
+        Route::post('/kitchen/stock', [\App\Http\Controllers\KitchenController::class, 'storeStock'])->name('kitchen.stock.store');
+        Route::patch('/kitchen/stock/{item}', [\App\Http\Controllers\KitchenController::class, 'updateStock'])->name('kitchen.stock.update')->whereNumber('item');
+        Route::delete('/kitchen/stock/{item}', [\App\Http\Controllers\KitchenController::class, 'destroyStock'])->name('kitchen.stock.destroy')->whereNumber('item');
+        // The old address of the allergy list.
+        Route::get('/kitchen-list', fn () => redirect()->route('kitchen.index'))->name('kitchen.list');
+    });
+    // The day's chores (11 Dec 2026): read and ticked by staff — a Chores
+    // login lands here. Writing the list is the office's, below.
+    Route::middleware('workspace:chores,director,teacher')->group(function () {
+        Route::get('/chores', [\App\Http\Controllers\ChoreController::class, 'index'])->name('chores.index');
+        Route::post('/chores/{chore}/toggle', [\App\Http\Controllers\ChoreController::class, 'toggle'])->name('chores.toggle')->whereNumber('chore');
+    });
     Route::post('/children/{child}/notes', [ChildRecordController::class, 'storeNote'])->name('children.notes.store')->whereNumber('child');
     Route::post('/children/{child}/documents', [ChildRecordController::class, 'storeDocument'])->name('children.documents.store')->whereNumber('child');
+    Route::put('/children/{child}/documents', [ChildRecordController::class, 'saveDocuments'])->name('children.documents.save')->whereNumber('child');
     Route::get('/children/{child}/documents/{document}', [ChildRecordController::class, 'document'])->name('children.documents.show')->whereNumber('child')->whereNumber('document');
     Route::post('/children/{child}/people/{person}/flags', [ChildRecordController::class, 'personFlags'])->name('children.people.flags')->whereNumber('child')->whereNumber('person');
     Route::post('/children/{child}/people/{person}/order', [ChildRecordController::class, 'personOrder'])->name('children.people.order')->whereNumber('child')->whereNumber('person');
@@ -570,11 +648,30 @@ Route::middleware(['auth', 'password.change', 'role:admin,teacher'])->group(func
     Route::get('/messages', [MessageController::class, 'index'])->name('messages.index');
     Route::get('/messages/search', [MessageController::class, 'search'])->name('messages.search');
     Route::get('/messages/recipients', [MessageController::class, 'recipients'])->name('messages.recipients');
-    Route::post('/messages', [MessageController::class, 'store'])->name('messages.store');
+    Route::get('/messages/check', [MessageController::class, 'check'])->name('messages.check');
+    Route::post('/messages', [MessageController::class, 'store'])->name('messages.store')->middleware('send-once');
     Route::post('/messages/polish', [MessageController::class, 'polish'])->name('messages.polish');
     Route::post('/messages/upload', [MessageController::class, 'upload'])->name('messages.upload');
     Route::get('/messages/{thread}', [MessageController::class, 'show'])->name('messages.show')->whereNumber('thread');
-    Route::post('/messages/{thread}/reply', [MessageController::class, 'reply'])->name('messages.reply')->whereNumber('thread');
+    Route::post('/messages/{thread}/reply', [MessageController::class, 'reply'])->name('messages.reply')->whereNumber('thread')->middleware('send-once');
+});
+// The centre's calendar (9 Dec 2026): closed days and holidays, events and
+// early closes, a month at a time. Staff read it; the office changes it.
+// Closing a day from here runs through HolidayController, as /holidays does.
+Route::middleware(['auth', 'password.change', 'role:admin,teacher'])->group(function () {
+    Route::get('/calendar', [\App\Http\Controllers\CalendarController::class, 'index'])->name('calendar.index');
+    // The bell in the top bar (Dec 2026): parents' messages, the calendar and
+    // children's birthdays (App\Services\StaffNotices).
+    Route::get('/notifications', [\App\Http\Controllers\NotificationController::class, 'index'])->name('notifications.index');
+    Route::get('/notifications/{id}', [\App\Http\Controllers\NotificationController::class, 'open'])->name('notifications.open');
+    Route::post('/notifications/read-all', [\App\Http\Controllers\NotificationController::class, 'readAll'])->name('notifications.read-all');
+});
+Route::middleware(['auth', 'password.change', 'role:admin'])->group(function () {
+    Route::post('/calendar/events', [\App\Http\Controllers\CalendarController::class, 'store'])->name('calendar.store');
+    Route::put('/calendar/events/{event}', [\App\Http\Controllers\CalendarController::class, 'update'])->name('calendar.update')->whereNumber('event');
+    // Dragged to another day on the Calendar page.
+    Route::patch('/calendar/events/{event}/move', [\App\Http\Controllers\CalendarController::class, 'move'])->name('calendar.move')->whereNumber('event');
+    Route::delete('/calendar/events/{event}', [\App\Http\Controllers\CalendarController::class, 'destroy'])->name('calendar.destroy')->whereNumber('event');
 });
 // The DSS attendance page (Phase 8.1): the county's month, for the one
 // person who reconciles it — see the see-dss gate in AppServiceProvider.
@@ -709,6 +806,34 @@ Route::middleware('role:admin,teacher')->group(function () {
 Route::middleware('role:admin')->group(function () {
     Route::post('/attendance/schedule/classroom', [ScheduleController::class, 'classroom'])->name('attendance.schedule.classroom');
 });
+
+// The Parent app page (24 Nov 2026): who can use AngelNest, who is invited,
+// whose record needs fixing. Director only.
+Route::middleware('role:admin')->group(function () {
+    Route::get('/parent-app', [\App\Http\Controllers\ParentAppPageController::class, 'index'])->name('parent-app.index');
+    Route::get('/parent-app/flyer', [\App\Http\Controllers\ParentAppPageController::class, 'flyer'])->name('parent-app.flyer');
+    Route::post('/parent-app/invite-all', [\App\Http\Controllers\ParentAppPageController::class, 'inviteAll'])->name('parent-app.invite-all')->middleware('send-once');
+    // One row a child: invite (or resend to) that child's App parent.
+    Route::post('/parent-app/{child}/invite', [\App\Http\Controllers\ParentAppPageController::class, 'invite'])->name('parent-app.invite')->whereNumber('child')->middleware('send-once');
+    Route::post('/parent-app/{person}/texts', [\App\Http\Controllers\ParentAppPageController::class, 'texts'])->name('parent-app.texts')->whereNumber('person');
+    // Invite codes (25 Nov 2026): made here, handed over by the office.
+    Route::post('/parent-app/invitations', [\App\Http\Controllers\InvitationController::class, 'store'])->name('parent-app.invitations.store')->middleware('send-once');
+    Route::post('/parent-app/invitations/bulk', [\App\Http\Controllers\InvitationController::class, 'bulk'])->name('parent-app.invitations.bulk')->middleware('send-once');
+    Route::get('/parent-app/invitations/print-bulk', [\App\Http\Controllers\InvitationController::class, 'printBulk'])->name('parent-app.invitations.print-bulk');
+    Route::get('/parent-app/invitations/{invite}', [\App\Http\Controllers\InvitationController::class, 'show'])->name('parent-app.invitations.show')->whereNumber('invite');
+    Route::post('/parent-app/invitations/{invite}/regenerate', [\App\Http\Controllers\InvitationController::class, 'regenerate'])->name('parent-app.invitations.regenerate')->whereNumber('invite')->middleware('send-once');
+    Route::delete('/parent-app/invitations/{invite}', [\App\Http\Controllers\InvitationController::class, 'destroy'])->name('parent-app.invitations.destroy')->whereNumber('invite');
+    Route::get('/parent-app/invitations/{invite}/print', [\App\Http\Controllers\InvitationController::class, 'print'])->name('parent-app.invitations.print')->whereNumber('invite');
+    // One parent a child uses the app: the App parent, picked on the child's Family.
+    Route::post('/children/{child}/people/{person}/app-parent', [\App\Http\Controllers\ParentAppPageController::class, 'appParent'])->name('children.people.app-parent')->whereNumber('child')->whereNumber('person');
+    // The same pick from Pick-up & contacts, answered with the invite code to pop up.
+    Route::post('/children/{child}/people/{person}/invite-code', [\App\Http\Controllers\InvitationController::class, 'forPerson'])->name('children.people.invite-code')->whereNumber('child')->whereNumber('person')->middleware('send-once');
+});
+
+// "Has anything changed?" — asked by every open screen every few seconds
+// (resources/js/live-sync.js). A number and nothing else; see LiveSync.
+Route::get('/live-sync', fn () => response()->json(['v' => \App\Services\LiveSync::version()]))
+    ->middleware('throttle:120,1')->name('live-sync.version');
 
 // Everyone gets to keep their own account details current, whatever their role.
 Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

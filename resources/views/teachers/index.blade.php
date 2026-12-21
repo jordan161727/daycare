@@ -102,7 +102,7 @@
                             <td class="px-4 py-3">
                                 <a href="{{ route('teachers.show', $teacher) }}" class="font-semibold tabular-nums text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400">{{ $teacher->staffId() }}</a>
                             </td>
-                            <td class="px-4 py-3 font-semibold">{{ $teacher->name }}</td>
+                            <td class="px-4 py-3 font-semibold">{{ $teacher->distinctName() }}</td>
                             <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ $teacher->jobRole() }}</td>
                             <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ $teacher->classroom ?: '—' }}</td>
                             <td class="px-4 py-3 text-slate-500 dark:text-slate-400">{{ $teacher->email }}</td>

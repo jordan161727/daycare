@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rules\Password;
 
 /**
  * Choosing your own password — the first thing a new staff member does, and
@@ -25,10 +24,8 @@ class PasswordController extends Controller
 
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'confirmed', Password::defaults(), 'different:current_password'],
-        ], [
-            'password.different' => 'Your new password has to be different from the temporary one.',
-        ]);
+            'password' => \App\Support\NewPassword::rules($user),
+        ], \App\Support\NewPassword::messages());
 
         if (! Hash::check($validated['current_password'], $user->password)) {
             return back()->withErrors(['current_password' => 'That is not your current password.']);

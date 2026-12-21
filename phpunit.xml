@@ -27,10 +27,22 @@
         <env name="DB_DATABASE" value=":memory:"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
+        <env name="MAIL_SENDER" value="mailtrap"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Tests keep out of storage/logs/laravel.log; Log::listen in a test still hears every line. -->
+        <env name="LOG_CHANNEL" value="null" force="true"/>
+        <!-- Tests never text anyone, whatever .env says (Twilio, 9 Dec 2026). -->
+        <env name="DAYCARE_SMS_DRIVER" value="log" force="true"/>
+        <env name="TWILIO_ACCOUNT_SID" value="" force="true"/>
+        <env name="TWILIO_API_KEY_SID" value="" force="true"/>
+        <env name="TWILIO_API_KEY_SECRET" value="" force="true"/>
+        <env name="TWILIO_AUTH_TOKEN" value="" force="true"/>
+        <env name="TWILIO_INFO_SERVICE_SID" value="" force="true"/>
+        <env name="DAYCARE_CLASSROOM_LINE" value="(716) 555-0143" force="true"/>
+        <env name="DAYCARE_OFFICE_LINE" value="(716) 555-0142" force="true"/>
     </php>
 </phpunit>

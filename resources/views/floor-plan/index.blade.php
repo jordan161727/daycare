@@ -24,6 +24,8 @@
     .fp .room.sel { border-color: #1b5e91; box-shadow: 0 0 0 3px #b9d6f5; }
     .fp .room.short { background: #fff7f8; border-color: #f43f5e; }
     .fp .svc { background: repeating-linear-gradient(135deg, #f6f7fa 0, #f6f7fa 8px, #eef0f5 8px, #eef0f5 16px); border: 1px solid #e7e9f0; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: #8a90a0; text-align: center; padding: 6px; }
+    .fp .svc.area.busy { background: #f1f6fd; border-color: #b9d6f5; color: #1b5e91; }
+    .dark .fp .svc.area.busy { background: rgb(27 94 145 / .3); border-color: rgb(91 143 214 / .5); color: #bfdbfe; }
     .fp .seat { width: 12px; height: 12px; border-radius: 3px; box-sizing: border-box; }
     .fp .s-in { background: #2f6fb0; } .fp .s-come { background: #fff; border: 2px solid #5b8fd6; } .fp .s-free { background: #eef0f5; }
     .fp .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: #f2f4f9; white-space: nowrap; }
@@ -143,10 +145,23 @@
                     {!! $cell($rooms['PreK'], 'grid-column: 1 / 11; grid-row: 6;') !!}
                     <div class="svc" style="grid-column: 1 / 5; grid-row: 3;">Front door · fire panel</div>
                     <div class="svc" style="grid-column: 5 / 10; grid-row: 3;">Hallway</div>
-                    <div class="svc" style="grid-column: 10 / 13; grid-row: 3;">Office</div>
+                    {{-- Kitchen, Chores and the office's Admin (Jordan, 22 Dec 2026):
+                         who checked in there at a kiosk and is on the clock now.
+                         Redrawn with the page every minute. --}}
+                    @php($area = function (string $key, string $place, string $title) use ($plan) {
+                        $a = $plan['areas'][$key] ?? ['count' => 0, 'names' => []];
+                        $names = implode(', ', $a['names']);
+                        return '<div class="svc area'.($a['count'] ? ' busy' : '').'" style="'.$place.'" data-area="'.e($key).'" data-area-count="'.$a['count'].'"'.($names !== '' ? ' title="'.e($names).'"' : '').'>'
+                            .'<span style="display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;">'
+                            .'<span>'.e($title).'</span>'
+                            .'<span class="pill '.($a['count'] ? 'spare' : 'mut').'" style="font-size: 11px; padding: 1px 8px;">'.$a['count'].' staff</span>'
+                            .($names !== '' ? '<span style="font-size: 11px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">'.e($names).'</span>' : '')
+                            .'</span></div>';
+                    })
+                    {!! $area('admin', 'grid-column: 10 / 13; grid-row: 3;', 'Office') !!}
                     <div class="svc" style="grid-column: 8 / 10; grid-row: 4 / 6; writing-mode: vertical-rl;">Hallway</div>
                     <div style="grid-column: 10 / 13; grid-row: 4; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px;"><div class="svc">Girls bathroom</div><div class="svc">Boys bathroom</div></div>
-                    <div class="svc" style="grid-column: 10 / 13; grid-row: 5;">Kitchen</div>
+                    <div style="grid-column: 10 / 13; grid-row: 5; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px;">{!! $area('kitchen', '', 'Kitchen') !!}{!! $area('chores', '', 'Chores') !!}</div>
                     <div class="svc" style="grid-column: 11 / 13; grid-row: 6;">Staff bathroom</div>
                 </div>
             </div>
@@ -189,6 +204,10 @@
                         <div class="tipbox short" data-room-schedule-warning><span style="font-size: 13px; line-height: 1.5;" x-text="'⚠ ' + room.scheduleWarning + '. Build the week on the staff schedule.'"></span></div>
                     </template>
                     {{-- More enrolled or expected than places: warned, never blocked. --}}
+                    {{-- QA B-09: a ratio looser than New York's for the room's ages, until OCFS confirms. --}}
+                    <template x-if="room.ratioWarning">
+                        <div class="tipbox short" data-room-ratio-warning><span style="font-size: 13px; line-height: 1.5;" x-text="'⚠ Ratio 1:' + room.ratio + ' — ' + room.ratioWarning + '. Staff needed is worked out at 1:' + room.ratio + '.'"></span></div>
+                    </template>
                     <template x-if="room.capacityWarning">
                         <div class="tipbox short" data-room-capacity-warning><span style="font-size: 13px; line-height: 1.5;" x-text="'⚠ ' + room.capacityWarning + '. Sign-in is not blocked.'"></span></div>
                     </template>
@@ -265,7 +284,9 @@ function floorPlan(rooms, open, updated) { return {
         setInterval(() => {
             this.online = navigator.onLine;
             this.stale = Date.now() - this.loadedAt > 120000;
-            if (this.online && ! document.hidden) window.location.reload();
+            // Not under somebody mid-click or reading a tip (QA, 15 Dec 2026):
+            // a busy minute is skipped, the next quiet one redraws.
+            if (this.online && ! document.hidden && ! (window.liveSync && window.liveSync.busy())) window.location.reload();
         }, 60000);
     },
 }; }

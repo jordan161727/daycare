@@ -83,6 +83,8 @@ class MessageThread extends Model
     public function readBy(User $user): void
     {
         $this->readers()->syncWithoutDetaching([$user->id => ['read_at' => now(), 'last_message_id' => (int) $this->messages()->max('id')]]);
+        // Its line under the bell is read too (Dec 2026).
+        app(\App\Services\StaffNotices::class)->readThread($this, $user);
     }
 
     /**

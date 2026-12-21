@@ -388,12 +388,15 @@ class ChildController extends Controller
             $waiting = count(ChildDocumentController::pendingTokens());
 
             return redirect()->route('children.document-import.review', $next)
+                ->with('child_draft_saved', true)
                 ->with('success', $child->first_name.' '.$child->last_name.' added. '.$waiting.' form'.($waiting === 1 ? '' : 's').' still to review — next: '.ChildDocumentController::nextName().'.');
         }
 
         // Back to the tab the child is on: the list opens on Active now
         // (QA #5), and a Pending child added a moment ago must not vanish.
+        // The child is saved: the Add child draft kept on this device goes (layouts.app).
         return redirect()->route('children.index', ['status' => $child->status])->with('success', 'Child added successfully.')
+            ->with('child_draft_saved', true)
             ->with('hours_warning', Child::hoursOutsideOpening($child->drop_off_time, $child->pick_up_time, $child->classroom));
     }
 
@@ -785,6 +788,9 @@ class ChildController extends Controller
 
     private function validatedData(Request $request, ?Child $child = null): array
     {
+        // Pending is the only status a child not born yet can have.
+        $expecting = $request->input('status', $child?->status) === 'Pending';
+
         if ($request->filled('birth_date')) {
             $request->merge(['birth_date' => $this->normalizeDate($request->input('birth_date'))]);
         }
@@ -860,7 +866,10 @@ class ChildController extends Controller
             ...Child::scheduleTimeRules(),
             // Normalised to Y-m-d above when it is a real date; anything else
             // arrives here as typed and is refused by name (QA #27).
-            'birth_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.now()->addYear()->toDateString()],
+            // Not in the future (QA, Dec 2026: 01/01/2030 went in and came back
+            // with nothing said). The one exception is Pending: a baby not
+            // born yet can hold a place on the waiting list, up to a year out.
+            'birth_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.($expecting ? now(config('app.timezone'))->addYear() : now(config('app.timezone')))->toDateString()],
             // Blank stays a real answer: only the drawn stand-in face reads
             // this, and a record that does not say is drawn as one that does
             // not say rather than being guessed at from the name.
@@ -902,7 +911,9 @@ class ChildController extends Controller
             $data = $request->validate($rules, [
                 'photo.max' => 'The photo may not be larger than 4 MB.',
                 'birth_date.date_format' => 'That is not a real date. Type the date of birth as mm/dd/yyyy, for example 02/14/2024.',
-                'birth_date.before_or_equal' => 'That date of birth is more than a year from now. Check the year.',
+                'birth_date.before_or_equal' => $expecting
+                    ? 'That date of birth is more than a year from now. Check the year.'
+                    : 'The date of birth can’t be in the future. Check the year, or save as Pending for a baby not born yet.',
                 'photo.image' => 'The photo must be an image file.',
             ] + Child::scheduleTimeMessages() + Child::dssMessages());
 
@@ -918,6 +929,16 @@ class ChildController extends Controller
 
         if ($duplicate = $this->duplicateError($request, $data, $child, $errors)) {
             $errors['duplicate'] = [$duplicate];
+        }
+
+        if ($data !== null && ($hours = Child::hoursNeedConfirming(
+            $data['drop_off_time'] ?? null,
+            $data['pick_up_time'] ?? null,
+            ($data['classroom_override'] ?? null) ?: $child?->classroom,
+            $child,
+            $request->boolean(Child::CONFIRM_HOURS),
+        ))) {
+            $errors[Child::CONFIRM_HOURS] = [$hours];
         }
 
         if ($errors !== []) {
@@ -1025,10 +1046,8 @@ class ChildController extends Controller
      */
     private function duplicateError(Request $request, ?array $data, ?Child $child, array $errors): ?string
     {
-        if ($request->boolean('confirm_duplicate') || $request->boolean('allow_duplicate')) {
-            return null;
-        }
-
+        // No way past (Jordan, 16 Dec 2026: "I don't want same-name children"):
+        // confirm_duplicate / allow_duplicate are no longer honoured.
         if ($data === null) {
             if (array_intersect(['first_name', 'last_name', 'birth_date'], array_keys($errors)) !== []) {
                 return null;
@@ -1042,15 +1061,14 @@ class ChildController extends Controller
 
         $identityChanged = $child === null
             || mb_strtolower(trim((string) $child->first_name)) !== mb_strtolower($first)
-            || mb_strtolower(trim((string) $child->last_name)) !== mb_strtolower($last)
-            || (array_key_exists('birth_date', $data) && (string) $child->birthDate()?->toDateString() !== (string) ($data['birth_date'] ?? ''));
+            || mb_strtolower(trim((string) $child->last_name)) !== mb_strtolower($last);
 
         if (! $identityChanged) {
             return null;
         }
 
-        $born = filled($data['birth_date'] ?? null) ? (string) $data['birth_date'] : null;
-        $same = Child::findDuplicate($first, $last, $born, $child?->getKey());
+        // The name alone: a different birthday no longer makes it another child.
+        $same = Child::findDuplicate($first, $last, null, $child?->getKey());
 
         if (! $same) {
             return null;
@@ -1058,12 +1076,12 @@ class ChildController extends Controller
 
         session()->flash('duplicate_of', $same->getKey());
 
-        return $same->duplicateSummary($born).' Open that record, or press "Continue anyway" if this is a different child.';
+        return $same->duplicateSummary(null).' Two children can’t share a name — open that record instead, or, if this really is another child, add a middle name or initial to tell them apart.';
     }
 
     /**
      * The Add and Edit forms' live check (QA, Nov 2026): the children on
-     * file with this name and birthday, in every status, as the form types
+     * file with this name — the name alone since 16 Dec 2026 — in every status, as the form types
      * them. The same match the save refuses on — Child::findDuplicates — so
      * what the form warns about is what the save would hold back. At most
      * five are listed; `count` says how many there are in all.
@@ -1071,16 +1089,9 @@ class ChildController extends Controller
     public function duplicateCheck(Request $request)
     {
         $text = fn (string $key) => is_string($value = $request->query($key)) ? $value : null;
-        $born = filled($text('birth_date')) ? $this->normalizeDate($text('birth_date')) : null;
-
-        // Only a whole, real date is matched on: half a date typed so far
-        // would otherwise match every child of that name.
-        if ($born !== null && ! (($date = \DateTime::createFromFormat('!Y-m-d', $born)) && $date->format('Y-m-d') === $born)) {
-            return response()->json(['count' => 0, 'matches' => []]);
-        }
-
         $except = $request->integer('except') ?: null;
-        $query = Child::duplicatesQuery($text('first_name'), $text('last_name'), $born, $except);
+        // The name alone, as the save checks it (16 Dec 2026).
+        $query = Child::duplicatesQuery($text('first_name'), $text('last_name'), null, $except);
 
         if ($query === null) {
             return response()->json(['count' => 0, 'matches' => []]);

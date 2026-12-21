@@ -45,6 +45,24 @@ class StaffPageTest extends TestCase
 
     /* ---- the page ---- */
 
+    public function test_administrators_have_their_own_section_and_can_be_given_a_kiosk_pin(): void
+    {
+        // Jordan, 22 Dec 2026: admin@daycare.test could not be found to set
+        // its PIN — it sat in the small "Not on the schedule" list.
+        $html = $this->actingAs($this->admin)->get(route('staff.index'))->assertOk()->getContent();
+        $this->assertStringContainsString('data-admin-list', $html);
+        $this->assertStringContainsString('data-staff-row="'.$this->admin->id.'" data-admin-row', $html);
+        $this->assertStringContainsString('data-admin-pin="none"', $html);
+
+        $this->actingAs($this->admin)->get(route('staff.show', [$this->admin, 'tab' => 'details']))->assertOk()
+            ->assertSee('data-time-clock', false)->assertSee('Set PIN');
+
+        $this->actingAs($this->admin)->post(route('staff.card.pin', $this->admin), ['kiosk_pin' => '864201', 'kiosk_pin_confirmation' => '864201'])
+            ->assertSessionHas('success');
+        $this->assertTrue($this->admin->fresh()->hasKioskPin());
+        $this->assertStringContainsString('data-admin-pin="set"', $this->actingAs($this->admin)->get(route('staff.index'))->getContent());
+    }
+
     public function test_the_page_lists_the_team_with_a_dot_each_and_opens_the_first_person(): void
     {
         $lana = User::factory()->create(['role' => 'teacher', 'name' => 'Lana Perez', 'classroom' => 'PreK', 'employment' => 'FT']);
@@ -58,7 +76,9 @@ class StaffPageTest extends TestCase
         $this->assertStringNotContainsString('data-staff-row="'.$cook->id.'"', $html);
         $this->assertStringContainsString('Not on the schedule', $html);
         $this->assertStringContainsString('Sinyoung Lee · Cook', $html);
-        $this->assertStringContainsString('Administrator · Admin', $html);
+        // The administrator has a section of their own since 22 Dec 2026.
+        $this->assertStringNotContainsString('Administrator · Admin', $html);
+        $this->assertStringContainsString('data-staff-row="'.$this->admin->id.'" data-admin-row', $html);
 
         // The first teacher is open, on Details, with the four tabs.
         $this->assertStringContainsString('data-staff-record="'.$lana->id.'"', $html);
@@ -261,7 +281,7 @@ class StaffPageTest extends TestCase
         $this->assertStringContainsString('data-time-off-entry="'.$entry->id.'"', $html);
         $this->assertStringContainsString('Appointment', $html);
         $this->assertStringContainsString('Unpaid', $html);
-        $this->assertStringContainsString('Zameera’s only available 3:00–6:00 PM. Transition needs cover 9:00 AM–3:00 PM.', $html);
+        $this->assertStringContainsString('Zameera’s only available 3:00–6:00 PM. Transition needs cover 9:00 AM–3:00 PM (schedule entered by hand).', $html);
         $this->assertStringContainsString('Added by Administrator', $html);
 
         // The day after, it is in Past with a total, not under Coming up.

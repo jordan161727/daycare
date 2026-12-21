@@ -45,7 +45,7 @@
     </button>
 
     {{-- Writing, or changing: the same box, open. --}}
-    <div x-show="open" x-cloak class="flex flex-col gap-3 rounded-2xl border border-indigo-300 bg-white p-4 dark:border-indigo-400/60 dark:bg-night-800" data-comment-composer>
+    <div x-show="open" x-cloak :data-live-sync-busy="open ? '' : null" class="flex flex-col gap-3 rounded-2xl border border-indigo-300 bg-white p-4 dark:border-indigo-400/60 dark:bg-night-800" data-comment-composer>
         <label :for="'comment-body-' + slot.id" class="sr-only">Comment</label>
         <textarea
             :id="'comment-body-' + slot.id"

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Staff time clock — {{ $companyName }}</title>
+    <title>Staff time clock · {{ $appName }}</title>
     @include('layouts.favicon')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -44,6 +44,7 @@
     previous person's hours.
 --}}
 <body class="kiosk-touch min-h-dvh bg-[#f4f6fb] text-[#1c2130] antialiased">
+<x-old-browser-banner />
 
 <div x-data="staffClock()" x-init="focusEntry()" class="flex min-h-dvh flex-col">
 
@@ -55,7 +56,12 @@
         <div class="mx-auto flex max-w-xl items-center justify-between gap-4">
             <div class="flex min-w-0 flex-col">
                 <span class="truncate text-base font-bold leading-tight">Staff time clock</span>
-                <span class="truncate text-xs leading-tight text-[#aab3c8]">{{ $device?->name ?? 'Not paired' }}</span>
+                {{-- One name for this screen (QA, 15 Dec 2026): the sign-in
+                     page's link, the device list and the config all call it
+                     the front door; a name typed when it was paired ("Front
+                     desk kiosk") said something else. That name stays on
+                     hover, to tell two front-door iPads apart. --}}
+                <span class="truncate text-xs leading-tight text-[#aab3c8]" @if($device) title="{{ $device->name }}" @endif data-kiosk-name>{{ $device ? 'Front door' : 'Not paired' }}</span>
             </div>
             {{-- The wall clock. Tabular so the minute changing does not
                  shuffle the digits beside it. --}}
@@ -241,8 +247,29 @@
                 {{-- ---- the room picker ---- --}}
                 <template x-if="staff && ! done && step === 'rooms'">
                     <div class="p-6" data-room-picker>
-                        <h2 class="text-xl font-bold" x-text="mode === 'in' ? 'Which room are you going to?' : 'Where are you going after your break?'"></h2>
+                        <h2 class="text-xl font-bold" x-text="mode === 'in' ? (staff.workspaces?.length ? 'Where are you working today?' : 'Which room are you going to?') : 'Where are you going after your break?'"></h2>
                         <p class="mt-1 text-[13px] text-slate-500">Your scheduled room is first. You can change rooms later at any room tablet.</p>
+
+                        {{-- Today's workspace (Dec 2026): Kitchen or Chores, for an
+                             account that holds them. Picked here, signing in to
+                             AngelNest today opens it straight away. --}}
+                        <template x-if="mode === 'in' && staff.workspaces?.length">
+                            <div class="mt-4" data-workspace-picker>
+                                <p class="text-[12px] font-bold uppercase tracking-wide text-slate-500">Working as today</p>
+                                <div class="mt-2 grid grid-cols-2 gap-2">
+                                    <template x-for="ws in staff.workspaces" :key="ws.role">
+                                        <button type="button" @click="punch('clock_in', null, ws.role)" :disabled="sending"
+                                                class="flex min-h-[4.5rem] flex-col items-start gap-0.5 rounded-xl border-2 border-slate-200 bg-white px-3 py-2.5 text-left transition active:scale-[0.98] disabled:opacity-40"
+                                                :style="`border-left: 8px solid ${ws.role === 'kitchen' ? '#e8a13a' : '#5aa9a0'}`"
+                                                :data-workspace-tile="ws.role">
+                                            <span class="text-[16px] font-bold" x-text="ws.label"></span>
+                                            <span class="text-[12px] text-slate-500" x-text="ws.sub"></span>
+                                        </button>
+                                    </template>
+                                </div>
+                                <p class="mt-4 text-[12px] font-bold uppercase tracking-wide text-slate-500">Or a room</p>
+                            </div>
+                        </template>
 
                         <div class="mt-4 grid grid-cols-2 gap-2">
                             {{-- One tile per room, the scheduled one first and
@@ -262,12 +289,29 @@
                             </template>
                         </div>
 
-                        {{-- Admin, kitchen, meetings: on the clock, in nobody's ratio. --}}
+                        {{-- Kitchen, Chores, and Admin for an administrator (Jordan,
+                             22 Dec 2026): on the clock, in nobody's ratio, counted
+                             on the floor plan. A Kitchen or Chores already offered
+                             under "Working as today" isn't shown twice. --}}
+                        <div class="mt-2 grid grid-cols-2 gap-2" data-place-tiles>
+                            <template x-for="place in (staff.places || []).filter(p => mode !== 'in' || ! (staff.workspaces || []).some(w => w.role === p.area))" :key="place.area">
+                                <button type="button" @click="place.allowed && punch(mode === 'in' ? 'clock_in' : 'break_end', null, null, place.area)" :disabled="sending || ! place.allowed"
+                                        class="flex min-h-[4.5rem] flex-col items-start gap-0.5 rounded-xl border-2 border-slate-200 bg-white px-3 py-2.5 text-left transition active:scale-[0.98] disabled:opacity-40"
+                                        :style="`border-left: 8px solid ${ { kitchen: '#f59e0b', chores: '#14b8a6', admin: '#64748b' }[place.area] }`"
+                                        :class="place.allowed ? '' : 'border-dashed bg-slate-50 opacity-60'"
+                                        :data-place-tile="place.area">
+                                    <span class="text-[16px] font-bold" x-text="place.label"></span>
+                                    <span class="text-[12px] text-slate-500" x-text="place.sub"></span>
+                                </button>
+                            </template>
+                        </div>
+
+                        {{-- Meetings, errands: on the clock, in nobody's ratio. --}}
                         <button type="button" @click="punch(mode === 'in' ? 'clock_in' : 'break_end', 'office')" :disabled="sending"
                                 class="mt-2 flex w-full flex-col items-start rounded-xl border-2 border-slate-200 bg-white px-3 py-2.5 text-left transition active:scale-[0.98] disabled:opacity-40"
                                 style="border-left: 8px solid #9aa3b5" data-room-tile="office">
                             <span class="text-[15px] font-bold">Office / no room</span>
-                            <span class="text-[12px] text-slate-500">Admin, kitchen, meetings — not counted in ratios</span>
+                            <span class="text-[12px] text-slate-500">Meetings, errands — not counted in ratios</span>
                         </button>
 
                         <button type="button" @click="step = 'card'"
@@ -460,7 +504,7 @@ function staffClock() { return {
 
     /* ---- the button they pressed ---- */
 
-    async punch(action, room = null) {
+    async punch(action, room = null, workspace = null, place = null) {
         if (this.sending) return;
 
         this.sending = true;
@@ -470,6 +514,8 @@ function staffClock() { return {
                 ticket: this.ticket,
                 action,
                 room,
+                workspace,
+                place,
             });
             const data = await response.json();
 
@@ -517,7 +563,7 @@ function staffClock() { return {
         const hours = this.hoursLine(data.staff?.worked_minutes ?? 0);
 
         return {
-            clock_in: place ? `${place} at ${data.at}.` : 'Have a good shift.',
+            clock_in: data.workspace ? `Working in ${data.workspace} today, from ${data.at}.` : (place ? `${place} at ${data.at}.` : 'Have a good shift.'),
             clock_out: `Clocked out at ${data.at}. ${hours} today.`,
             break_start: `When you’re back, End Break returns you to ${data.staff?.last_room ?? 'the office'}.`,
             break_end: `Break ended. ${place ? place : 'Back in the office'} at ${data.at}.`,
@@ -554,6 +600,8 @@ function staffClock() { return {
         return {
             not_found: { kind: 'soft', title: 'Not recognized', detail: 'Try again, or ask the office.' },
             locked:    { kind: 'soft', title: 'Not recognized', detail: 'Try again shortly, or ask the office.' },
+            inactive:  { kind: 'bad',  title: 'This PIN or card isn’t active — ask the office.', detail: 'It belongs to an account that can’t clock in right now.' },
+            blocked:   { kind: 'bad',  title: 'Too many tries — ask the office.', detail: 'This screen takes cards and PINs again within {{ (int) config('kiosk.guess_decay_minutes') }} minutes.' },
             expired:   { kind: 'soft', title: 'That took too long', detail: 'Scan again to carry on.' },
             stale:     { kind: 'soft', title: 'Something changed', detail: 'Your day moved on — here it is again.' },
             unpaired:  { kind: 'bad',  title: 'Screen not set up', detail: 'An administrator needs to pair this device.' },

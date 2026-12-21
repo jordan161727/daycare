@@ -40,6 +40,9 @@
     .ch .closedc { background: repeating-linear-gradient(135deg, #f3f4f8 0 5px, #fff 5px 10px); }
     .ch .cc.nd { color: #92400e; font-weight: 700; font-size: 12.5px; background: #fff8e6; }
     .ch .cc.noout span:last-child { color: #be123c; font-weight: 700; }
+    /* More than one visit that day: a small mark, the visits and the real time on hover (QA, 15 Dec 2026). */
+    .ch .cc.mv { position: relative; cursor: help; }
+    .ch .cc.mv::after { content: ""; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: #2563eb; }
     .ch .dh.nodata { background: #fff3d6; }
     .ch .lg { display: inline-block; width: 12px; height: 12px; border: 1px solid #e1e4ec; border-radius: 3px; vertical-align: -2px; }
     .ch tr.grp td { background: #f7f9fd; padding-top: 8px; padding-bottom: 6px; }

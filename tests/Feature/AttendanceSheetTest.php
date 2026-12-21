@@ -296,7 +296,7 @@ class AttendanceSheetTest extends TestCase
         $this->actingAs($this->admin)
             ->get(route('attendance.classic'))
             ->assertOk()
-            ->assertSeeInOrder(['<span>LAN</span>', '>Student<', '>Classroom</th>', '>DOB</th>', '>Age</th>', '>Hours</th>'], escape: false);
+            ->assertSeeInOrder(['<span>LAN</span>', '>Student<', '>Classroom</th>', '>Hours</th>'], escape: false);
 
         $html = $this->actingAs($this->admin)->get(route('attendance.classic'))->assertOk()->getContent();
 
@@ -305,6 +305,14 @@ class AttendanceSheetTest extends TestCase
         // setting it — a different view, and not a second copy of this one.
         $this->assertStringNotContainsString('att-room', $html);
         $this->assertStringContainsString('att-th att-meta att-w-room', $html);
+
+        // Age and date of birth ride under the name, not in columns of their
+        // own: those two columns were what pushed Friday off a laptop.
+        // (The checklist further down the page keeps its own DOB and Age.)
+        $this->assertStringNotContainsString('att-w-dob', $html);
+        $this->assertStringNotContainsString('att-w-age', $html);
+        $this->assertStringContainsString('class="att-sub truncate"', $html);
+        $this->assertStringContainsString('min-w-[63rem]', $html);
     }
 
     public function test_the_week_grid_is_replaced_by_cards_on_small_screens(): void
@@ -331,12 +339,13 @@ class AttendanceSheetTest extends TestCase
         // cards — loop the same filtered children, so the room chips and the
         // search box narrow every one of them alike.
         $this->assertSame(3, substr_count($html, 'child in filteredChildren"'));
-        // The desktop grid has a sortable heading per column and the phone
-        // list one button that turns whichever column is in use around. The
-        // cards sort themselves — whoever is in, to the top — with no button.
-        $this->assertSame(1, substr_count($html, "toggleSort('lan')"));
-        $this->assertSame(1, substr_count($html, "toggleSort('name')"));
-        $this->assertSame(1, substr_count($html, 'toggleSort(sortBy)'));
+        // The desktop grid has a sortable heading per column, and the phone
+        // list the same two as buttons (QA, 15 Dec 2026: it had only one that
+        // turned the current order round, so a phone could not sort by name).
+        // The cards sort themselves — whoever is in, to the top — with no button.
+        $this->assertSame(2, substr_count($html, "toggleSort('lan')"));
+        $this->assertSame(2, substr_count($html, "toggleSort('name')"));
+        $this->assertSame(0, substr_count($html, 'toggleSort(sortBy)'));
     }
 
     public function test_both_layouts_render_the_same_sign_in_controls(): void
@@ -434,11 +443,13 @@ class AttendanceSheetTest extends TestCase
         $this->assertStringContainsString("centreIn + '/'", $html);
 
         // Off the same attendance as the grid, for the same day the counts line
-        // uses, rather than a running total of its own.
+        // uses, rather than a running total of its own. Today that is who is
+        // here now (isHere, the dashboard's rule); another day, who arrived.
         $this->assertMatchesRegularExpression(
-            '/roomIn\(room\) \{\s*return this\.childrenData\.filter\(\s*child => child\.classroom === room && this\.hasAnyAttendanceForDate\(child\.id, this\.countDate\)/',
+            '/roomIn\(room\) \{\s*return this\.childrenData\.filter\(child => child\.classroom === room && this\.chipCounts\(child\)\)/',
             $html
         );
+        $this->assertStringContainsString('return this.countingToday ? this.isHere(child) : this.hasAnyAttendanceForDate(child.id, this.countDate);', $html);
     }
 
     /**

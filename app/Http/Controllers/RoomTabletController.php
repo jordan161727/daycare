@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\PairsStaffDevice;
 use App\Models\StaffDevice;
 use App\Models\User;
 use App\Services\CentreSettings;
+use App\Services\KioskGuessLimit;
 use App\Services\StaffKiosk;
 use App\Services\StaffPresence;
 use Illuminate\Http\Request;
@@ -62,7 +63,7 @@ class RoomTabletController extends Controller
      * owner's choice — and the screen says so and stops; there is nothing
      * for them to pick. Everybody else gets the room screen and a ticket.
      */
-    public function identify(Request $request)
+    public function identify(Request $request, KioskGuessLimit $guesses)
     {
         abort_unless(config('daycare.kiosk.enabled'), 404);
 
@@ -78,9 +79,21 @@ class RoomTabletController extends Controller
             return response()->json(['status' => 'unpaired'], 200);
         }
 
+        // The clock's limit on wrong cards and PINs: the same PINs work here.
+        if ($guesses->blocked($request, $device)) {
+            $this->kiosk->recordBlocked($data['card'] ?? null);
+
+            return $guesses->response();
+        }
+
         $found = $this->kiosk->identify($data['card'] ?? null, $data['pin'] ?? null);
 
         if ($found['status'] !== 'ok') {
+            // A right PIN on an inactive account is not a guess: not counted.
+            if ($found['status'] !== 'inactive') {
+                $guesses->fail($request, $device);
+            }
+
             return response()->json(['status' => $found['status']], 200);
         }
 
@@ -123,6 +136,8 @@ class RoomTabletController extends Controller
             'ticket' => ['required', 'string'],
             'action' => ['required', 'string', 'max:40'],
             'room' => ['nullable', 'string', 'max:60'],
+            // Kitchen, Chores or Admin instead of a room (22 Dec 2026).
+            'place' => ['nullable', 'string', 'in:'.implode(',', array_keys(\App\Models\StaffRoomCheckin::AREAS))],
         ]);
 
         $device = $this->pairedDevice($request);
@@ -148,6 +163,11 @@ class RoomTabletController extends Controller
             return response()->json(['status' => 'expired'], 200);
         }
 
+        // Made inactive between the scan and the press: no punch (QA B-26).
+        if (! $user->canClockIn()) {
+            return response()->json(['status' => 'inactive'], 200);
+        }
+
         $result = $this->kiosk->tabletPunch(
             user: $user,
             action: $data['action'],
@@ -155,6 +175,7 @@ class RoomTabletController extends Controller
             method: $ticket['method'],
             device: $device,
             ip: $request->ip(),
+            place: $data['place'] ?? null,
         );
 
         if ($result['status'] !== 'ok') {
@@ -303,7 +324,7 @@ class RoomTabletController extends Controller
 
         $admin = User::find($held['user']);
 
-        if ($admin === null || ! $admin->isAdmin() || ! $admin->hasKioskPin() || $admin->kioskIsLocked()) {
+        if ($admin === null || ! $admin->isAdmin() || $admin->isInactiveStaff() || ! $admin->hasKioskPin() || $admin->kioskIsLocked()) {
             return null;
         }
 

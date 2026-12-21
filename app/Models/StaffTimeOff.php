@@ -176,31 +176,38 @@ class StaffTimeOff extends Model
      * What this does to the shift the person was given that day — the line
      * under the form and on the entry.
      *
-     * @param  array{start:int,end:int,room:?string}|null  $shift
-     * @return array{tag:string,tone:string,text:string}
+     * @param  array{start:?int,end:?int,room:?string,schedule?:string}|null  $shift  see StaffController::shiftOn()
+     * @return array{tag:string,tone:string,text:string}|null  null when that week has no schedule
      */
-    public function impactOn(?array $shift, string $firstName): array
+    public function impactOn(?array $shift, string $firstName): ?array
     {
         if ($this->kind === 'extra') {
             return ['tag' => 'Schedule', 'tone' => 'ok', 'text' => $firstName.' will show as available on '.$this->date->format('D, M j').' so you can add a shift.'];
         }
 
+        // No schedule for that week at all: nothing to say (B-27).
         if ($shift === null) {
-            return ['tag' => 'Schedule', 'tone' => 'ok', 'text' => 'Not on the schedule that day — nothing to fix.'];
+            return null;
+        }
+
+        $schedule = $shift['schedule'] ?? 'schedule';
+
+        if ($shift['start'] === null) {
+            return ['tag' => 'Schedule', 'tone' => 'ok', 'text' => 'Not on the '.$schedule.' that day — nothing to fix.'];
         }
 
         $room = $shift['room'] ?: 'Their room';
         $was = StaffRule::formatRange($shift['start'], $shift['end']);
 
         if ($this->kind === 'all') {
-            return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => 'Scheduled '.$was.' in '.$room.' on '.$this->date->format('D, M j').'. Saving removes the shift and the Schedule shows who could cover.'];
+            return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => 'Scheduled '.$was.' in '.$room.' on '.$this->date->format('D, M j').' ('.$schedule.'). Saving removes the shift and the Schedule shows who could cover.'];
         }
 
         // What is left of the shift, and the pieces of it nobody is in for.
         $left = $this->applyTo(['start' => $shift['start'], 'end' => $shift['end']]);
 
         if ($left === null) {
-            return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => $firstName.' isn’t available for any of '.$was.'. '.$room.' needs cover '.$was.'.'];
+            return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => $firstName.' isn’t available for any of '.$was.' ('.$schedule.'). '.$room.' needs cover '.$was.'.'];
         }
 
         $gaps = array_filter([
@@ -209,10 +216,10 @@ class StaffTimeOff extends Model
         ]);
 
         if ($gaps === []) {
-            return ['tag' => 'OK', 'tone' => 'ok', 'text' => 'Inside '.$was.' already — no change to the shift.'];
+            return ['tag' => 'OK', 'tone' => 'ok', 'text' => 'Inside '.$was.' ('.$schedule.') already — no change to the shift.'];
         }
 
-        return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => $firstName.'’s only available '.StaffRule::formatRange($left['start'], $left['end']).'. '.$room.' needs cover '.implode(' and ', $gaps).'.'];
+        return ['tag' => 'Conflict', 'tone' => 'bad', 'text' => $firstName.'’s only available '.StaffRule::formatRange($left['start'], $left['end']).'. '.$room.' needs cover '.implode(' and ', $gaps).' ('.$schedule.').'];
     }
 
     /**

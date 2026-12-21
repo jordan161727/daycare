@@ -34,6 +34,12 @@ class SecurityHeaders
             $h->set('Strict-Transport-Security', 'max-age=31536000');
         }
 
+        // PHP adds "X-Powered-By: PHP/8.x" itself unless expose_php is off; not ours to advertise.
+        if (! headers_sent()) {
+            header_remove('X-Powered-By');
+        }
+        $h->remove('X-Powered-By');
+
         $h->set('X-Frame-Options', 'SAMEORIGIN');
         $h->set('X-Content-Type-Options', 'nosniff');
         $h->set('Referrer-Policy', 'strict-origin-when-cross-origin');

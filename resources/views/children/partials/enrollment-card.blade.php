@@ -172,10 +172,10 @@
                                  in front, so clearing every day posts "no days"
                                  rather than posting nothing and being read as
                                  "leave it alone". --}}
-                            @php($chosenDays = collect(old('schedule_days', $child?->scheduleDays() ?? [])) ->map(fn ($day) => (int) $day))
-                            @php($everSet = old('schedule_days') !== null || $child?->scheduleDays() !== null)
-                            <div class="cs-wide" x-data="{ days: @js($chosenDays->values()) }">
-                                <span class="cs-label">Days they attend</span>
+                            @php($chosenDays = collect(old('schedule_days', $child?->scheduleDays() ?? ($extracted['schedule_days'] ?? []))) ->map(fn ($day) => (int) $day))
+                            @php($everSet = old('schedule_days') !== null || $child?->scheduleDays() !== null || filled($extracted['schedule_days'] ?? null))
+                            <div class="cs-wide {{ $fromDocument('schedule_days') ? 'cs-from-doc-group' : '' }} {{ $missingOnForm('schedule_days') ? 'cs-check-group' : '' }}" x-data="{ days: @js($chosenDays->values()) }" data-schedule-days>
+                                <span class="cs-label">Days they attend{!! $fromDocument('schedule_days') ? $documentBadge : '' !!}</span>
                                 <input type="hidden" name="schedule_days" value="">
                                 <div class="flex flex-wrap items-center gap-1.5">
                                     @foreach(\App\Models\Child::WEEKDAYS as $number => $label)
@@ -191,6 +191,7 @@
                                             x-text="days.length === {{ count(\App\Models\Child::WEEKDAYS) }} ? 'Clear' : 'Every day'"></button>
                                 </div>
                                 <x-input-error :messages="$errors->get('schedule_days')" />
+                                {!! $checkNote('schedule_days') !!}
                                 <span class="cs-help">
                                     @if($everSet)
                                         A new week starts with these days ticked. Change a single week on the attendance sheet instead — that never comes back here.
@@ -223,23 +224,35 @@
                                  DAY_CLOSES_AT stay the hard limits the save refuses past. --}}
                             @php($centreOpens = app(\App\Services\CentreSettings::class)->get('centre_opens'))
                             @php($centreCloses = app(\App\Services\CentreSettings::class)->get('centre_closes'))
-                            @php($scheduleDefault = fn ($field, $default) => \App\Models\Child::timeInputValue(old($field, $child ? $child->{$field} : $default)))
+                            {{-- On an imported form (B-35) the time is what the form said, or
+                                 empty and flagged: never the 7:30 / 6:00 default, which read
+                                 as if it had come off the form. --}}
+                            @php($importing = filled($importToken ?? null))
+                            @php($scheduleDefault = fn ($field, $default) => \App\Models\Child::timeInputValue(old($field, $child ? $child->{$field} : ($importing ? ($extracted[$field] ?? null) : $default))))
                             <label>
-                                <span class="cs-label">Drop-off time</span>
-                                <input type="time" name="drop_off_time" value="{{ $scheduleDefault('drop_off_time', \App\Models\Child::DEFAULT_DROP_OFF) }}" min="{{ \App\Models\Child::DAY_OPENS_AT }}" max="{{ \App\Models\Child::DAY_CLOSES_AT }}" class="cs-input">
+                                <span class="cs-label">Drop-off time{!! $fromDocument('drop_off_time') ? $documentBadge : '' !!}</span>
+                                <input type="time" name="drop_off_time" value="{{ $scheduleDefault('drop_off_time', \App\Models\Child::DEFAULT_DROP_OFF) }}" min="{{ \App\Models\Child::DAY_OPENS_AT }}" max="{{ \App\Models\Child::DAY_CLOSES_AT }}" class="{{ $fieldClass('drop_off_time') }}">
                                 <x-input-error :messages="$errors->get('drop_off_time')" />
+                                {!! $checkNote('drop_off_time') !!}
                                 <span class="cs-help">When they normally arrive. The center opens at {{ \App\Models\Child::timeLabel($centreOpens) }}.</span>
                             </label>
                             <label>
-                                <span class="cs-label">Pick-up time</span>
-                                <input type="time" name="pick_up_time" value="{{ $scheduleDefault('pick_up_time', \App\Models\Child::DEFAULT_PICK_UP) }}" min="{{ \App\Models\Child::DAY_OPENS_AT }}" max="{{ \App\Models\Child::DAY_CLOSES_AT }}" class="cs-input">
+                                <span class="cs-label">Pick-up time{!! $fromDocument('pick_up_time') ? $documentBadge : '' !!}</span>
+                                <input type="time" name="pick_up_time" value="{{ $scheduleDefault('pick_up_time', \App\Models\Child::DEFAULT_PICK_UP) }}" min="{{ \App\Models\Child::DAY_OPENS_AT }}" max="{{ \App\Models\Child::DAY_CLOSES_AT }}" class="{{ $fieldClass('pick_up_time') }}">
                                 <x-input-error :messages="$errors->get('pick_up_time')" />
+                                {!! $checkNote('pick_up_time') !!}
                                 <span class="cs-help">When they normally go home. The center closes at {{ \App\Models\Child::timeLabel($centreCloses) }}.</span>
                             </label>
                             {{-- Hours outside when the room or center is open are saved, and said
                                  here for as long as they stand (Child::hoursOutsideOpening). --}}
                             @php($hoursOutside = \App\Models\Child::hoursOutsideOpening($scheduleDefault('drop_off_time', \App\Models\Child::DEFAULT_DROP_OFF), $scheduleDefault('pick_up_time', \App\Models\Child::DEFAULT_PICK_UP), old('classroom_override') ?: $child?->classroom))
-                            @if($hoursOutside)<span class="cs-help" style="grid-column: 1 / -1; color: #8a5a00; font-weight: 500;" role="alert" data-hours-outside>⚠ {{ $hoursOutside }}</span>@endif
+                            @if($errors->has(\App\Models\Child::CONFIRM_HOURS))
+                                <span class="cs-help" style="grid-column: 1 / -1; color: #8a5a00; font-weight: 600;" role="alert" data-hours-outside data-hours-confirm-needed>⚠ {{ $errors->first(\App\Models\Child::CONFIRM_HOURS) }}</span>
+                            @elseif($hoursOutside)<span class="cs-help" style="grid-column: 1 / -1; color: #8a5a00; font-weight: 500;" role="alert" data-hours-outside>⚠ {{ $hoursOutside }}</span>@endif
+                            {{-- New hours outside opening need this tick to save (QA round 7, B-07). --}}
+                            @if($hoursOutside || $errors->has(\App\Models\Child::CONFIRM_HOURS))
+                                <label class="cs-help" style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: #5b4300;"><input type="checkbox" name="{{ \App\Models\Child::CONFIRM_HOURS }}" value="1" @checked(old(\App\Models\Child::CONFIRM_HOURS)) data-hours-confirm> Agreed with the director</label>
+                            @endif
                         </div>
                         </div>
                     </section>

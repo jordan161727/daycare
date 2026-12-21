@@ -70,7 +70,7 @@
                         <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h1.6l1-2h6.8l1 2H19a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><circle cx="12" cy="13" r="3" stroke-width="2"/></svg>
                         <span class="sr-only">Change photo</span>
                     </label>
-                    <input id="photo-input" type="file" name="photo" form="profile-form" accept="image/jpeg,image/png,image/webp" class="sr-only" x-ref="photo" @change="select($event)">
+                    <input id="photo-input" type="file" name="photo" form="profile-form" accept="image/jpeg,image/png,image/webp" capture="user" class="sr-only" x-ref="photo" @change="select($event)">
                 </div>
 
                 <div class="min-w-0 flex-1 pb-1">

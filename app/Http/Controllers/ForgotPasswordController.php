@@ -8,13 +8,16 @@ use App\Models\User;
 use App\Services\Mail\MailConfigError;
 use App\Services\Mail\Mailer;
 use App\Services\Mail\MailSendError;
+use App\Services\Mail\PasswordChangedEmail;
 use App\Services\Mail\PasswordResetEmail;
+use App\Services\SignInThrottle;
+use App\Support\NewPassword;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password as Passwords;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rules\Password;
 
 /**
  * Forgot password? on the sign-in page.
@@ -23,14 +26,36 @@ use Illuminate\Validation\Rules\Password;
  * form; a link changes nothing until the account holder follows it, where a
  * new password would also have switched off the one they have.
  *
- * The page answers the same whether or not the address has an account, so it
- * cannot be used to find out who works here. Laravel's own password broker
- * keeps the tokens (password_reset_tokens, 60 minutes, one per account per
- * minute); only the sending is ours, through the Mailtrap mailer.
+ * The page answers the same whether or not the address has an account, the
+ * account is inactive, or the device has asked too often — so it cannot be
+ * used to find out who works here. Laravel's password broker keeps the tokens
+ * (password_reset_tokens: hashed, auth.passwords.users.expire minutes, one
+ * per account, a new one replacing the old); the sending is ours.
  */
 class ForgotPasswordController extends Controller
 {
-    public const SENT = 'If that address belongs to an AngelNest account, we’ve emailed it a link to choose a new password. It works for 60 minutes.';
+    public const PASSWORD_UPDATED = 'Password updated — sign in with your new password.';
+
+    /** The one answer to every request, whatever happened behind it. */
+    public static function sent(): string
+    {
+        return 'If that address belongs to an AngelNest account, we’ve emailed it a link to choose a new password. It works for '.self::minutes().' minutes.';
+    }
+
+    public static function minutes(): int
+    {
+        return (int) config('auth.passwords.users.expire', 60);
+    }
+
+    /**
+     * A link for an email, on APP_URL — never the Host header of the request
+     * that asked, which anyone can set, and which would otherwise decide
+     * where the emailed reset link points.
+     */
+    public static function appUrl(string $route, array $parameters = []): string
+    {
+        return rtrim((string) config('app.url'), '/').route($route, $parameters, false);
+    }
 
     public function create()
     {
@@ -39,10 +64,34 @@ class ForgotPasswordController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate(['email' => ['required', 'email']]);
+        $data = $request->validate(['email' => ['required', 'email', 'max:255']]);
+        $address = trim($data['email']);
 
-        // Before the lookup, so a site with no mail set up says so for every
-        // address alike rather than only for the ones that exist.
+        // About five asks per device per quarter hour. Past that the answer
+        // is the same and nothing is sent: a different reply would let the
+        // limit be used to probe addresses.
+        $limit = config('auth.reset_throttle');
+        $ipKey = 'reset-ip:'.$request->ip();
+        if (RateLimiter::tooManyAttempts($ipKey, (int) $limit['ip_attempts'])) {
+            SignInThrottle::for('reset')->record($request, $address);
+
+            return back()->with('status', self::sent());
+        }
+        RateLimiter::hit($ipKey, (int) $limit['ip_decay_seconds']);
+
+        $user = User::where('email', $address)->first();
+
+        rescue(fn () => LoginEvent::create([
+            'user_id' => $user?->id,
+            'email' => mb_substr($address, 0, 255),
+            'outcome' => LoginEvent::RESET_REQUESTED,
+            'method' => 'reset_request',
+            'ip_address' => $request->ip(),
+            'user_agent' => mb_substr((string) $request->userAgent(), 0, 500),
+        ]), null, false);
+
+        // Before anything depends on the account, so a site with no mail set
+        // up says so for every address alike.
         try {
             $mailer = app(Mailer::class);
         } catch (MailConfigError $e) {
@@ -51,22 +100,22 @@ class ForgotPasswordController extends Controller
             return back()->withInput()->with('error', 'Email is not set up on this site yet, so no link can be sent. Ask the director for a temporary password.');
         }
 
-        $user = User::where('email', $data['email'])->first();
-
         /** @var PasswordBroker $broker */
         $broker = Passwords::broker();
 
-        // A second request within the minute is answered as if sent: the
-        // first link is still in the inbox, and a fresh one would void it.
-        if ($user !== null && ! $broker->getRepository()->recentlyCreatedToken($user)) {
+        // Inactive staff and anything that is not a staff login get no email.
+        // One email per address per minute (auth.passwords.users.throttle):
+        // a second ask inside it is answered as if sent, and the first link
+        // keeps working.
+        if ($user?->canResetPassword() && ! $broker->getRepository()->recentlyCreatedToken($user)) {
+            // Replaces any earlier token, so an older link stops working.
             $token = $broker->createToken($user);
-            $minutes = (int) config('auth.passwords.users.expire', 60);
 
             $email = PasswordResetEmail::render([
                 'first_name' => $user->firstName(),
-                'center_name' => Setting::get('company.name', config('daycare.company.name')),
-                'reset_url' => route('password.reset', ['token' => $token, 'email' => $user->email]),
-                'expires_minutes' => (string) $minutes,
+                'center_name' => self::centreName(),
+                'reset_url' => self::appUrl('password.reset', ['token' => $token, 'email' => $user->email]),
+                'expires_minutes' => (string) self::minutes(),
             ]);
 
             try {
@@ -88,12 +137,18 @@ class ForgotPasswordController extends Controller
             }
         }
 
-        return back()->with('status', self::SENT);
+        return back()->with('status', self::sent());
     }
 
     public function edit(Request $request, string $token)
     {
-        return view('auth.reset-password', ['token' => $token, 'email' => (string) $request->query('email')]);
+        $user = $this->holderOf((string) $request->query('email'), $token);
+
+        if ($user === null) {
+            return $this->linkExpired();
+        }
+
+        return view('auth.reset-password', ['token' => $token, 'email' => $user->email]);
     }
 
     public function update(Request $request)
@@ -101,12 +156,21 @@ class ForgotPasswordController extends Controller
         $request->validate([
             'token' => ['required', 'string'],
             'email' => ['required', 'email'],
-            'password' => ['required', 'string', 'confirmed', Password::defaults()],
         ]);
+
+        // The link first: an old link with a short password is an old link.
+        $user = $this->holderOf($request->input('email'), $request->input('token'));
+        if ($user === null) {
+            return $this->linkExpired();
+        }
+
+        $request->validate(['password' => NewPassword::rules($user)], NewPassword::messages());
 
         $status = Passwords::broker()->reset(
             $request->only('email', 'password', 'password_confirmation', 'token'),
             function (User $user, string $password) use ($request) {
+                // Only the password. A kiosk PIN or badge is its own thing
+                // and still works.
                 $user->forceFill([
                     'password' => Hash::make($password),
                     'must_change_password' => false,
@@ -130,12 +194,68 @@ class ForgotPasswordController extends Controller
         );
 
         if ($status !== Passwords::PASSWORD_RESET) {
-            // Wrong address, or a link that is old, used or not ours: the
-            // same answer for each, and the way to get a working one.
-            return back()->withInput($request->only('email'))
-                ->withErrors(['email' => 'That link has expired or was already used. Ask for a new one below.']);
+            return $this->linkExpired();
         }
 
-        return redirect()->route('login')->with('success', 'Your password has been changed. Sign in with your new one.');
+        // Somebody locked out by too many wrong passwords (B-31) can now sign
+        // in with the right one straight away.
+        SignInThrottle::for('login')->clear($request, $user->email);
+
+        $this->sendChangedNotice($user);
+
+        return redirect()->route('login')->with('success', self::PASSWORD_UPDATED)->withInput(['email' => $user->email]);
+    }
+
+    /**
+     * Whose link this is, if it still works: a real token for that address,
+     * under its time, never used, and an account that may still reset.
+     */
+    private function holderOf(?string $email, ?string $token): ?User
+    {
+        if (blank($email) || blank($token)) {
+            return null;
+        }
+
+        /** @var PasswordBroker $broker */
+        $broker = Passwords::broker();
+        $user = $broker->getUser(['email' => $email]);
+
+        return $user instanceof User && $user->canResetPassword() && $broker->tokenExists($user, $token) ? $user : null;
+    }
+
+    private function linkExpired()
+    {
+        return response()->view('auth.reset-link-expired', [], 410);
+    }
+
+    private function sendChangedNotice(User $user): void
+    {
+        try {
+            $email = PasswordChangedEmail::render([
+                'first_name' => $user->firstName(),
+                'center_name' => self::centreName(),
+                'changed_at' => now()->format('M j, Y \a\t g:i A'),
+                'signin_url' => self::appUrl('login'),
+            ]);
+
+            app(Mailer::class)->sendEmail(
+                to: $user->email,
+                toName: $user->name,
+                subject: $email['subject'],
+                html: $email['html'],
+                text: $email['text'],
+                category: $email['category'],
+                inline: $email['inline'],
+            );
+        } catch (MailConfigError|MailSendError $e) {
+            // The password is changed either way; a missing notice is logged,
+            // not shown as a failure.
+            report($e);
+        }
+    }
+
+    private static function centreName(): string
+    {
+        return (string) Setting::get('company.name', config('daycare.company.name'));
     }
 }

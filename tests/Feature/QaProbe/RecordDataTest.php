@@ -372,11 +372,11 @@ class RecordDataTest extends TestCase
         $child = $this->child(['dss_case_no' => 'S1177706D', 'dss_cin' => 'AB12345C', 'enrolled_on' => '2026-09-01', 'schedule_days' => [1, 2, 3, 4, 5]]);
 
         $this->actingAs($this->admin)->put(route('children.enrollment-note', $child), ['enrollment_note' => 'TEST renewal sent'])->assertSessionHasNoErrors();
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('TEST renewal sent')->assertSee('Updated Oct 29');
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('TEST renewal sent')->assertSee('updated Oct 29');
 
         $this->travelTo(Carbon::parse('2026-11-03 09:00'));
         $this->actingAs($this->admin)->put(route('children.enrollment-note', $child), ['enrollment_note' => 'TEST renewal approved'])->assertSessionHasNoErrors();
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('TEST renewal approved')->assertSee('Updated Nov 3');
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('TEST renewal approved')->assertSee('updated Nov 3');
         preg_match('/data-enrollment-note.*?<\/form>/s', $this->actingAs($this->admin)->get(route('children.show', $child))->getContent(), $nb);
         $this->assertStringNotContainsString('TEST renewal sent', $nb[0] ?? '', 'old note still in the note box');
 
@@ -463,7 +463,7 @@ class RecordDataTest extends TestCase
         }
 
         $html = $this->actingAs($this->admin)->get(route('children.show', $child))->getContent();
-        preg_match_all('/class="fchip".*?>(All|Teacher|Office|Health) <span style="opacity: .7;">(\d+)<\/span>/', $html, $m, PREG_SET_ORDER);
+        preg_match_all('/data-note-filter="(All|Teacher|Office|Health)">\1 (\d+)<\/button>/', $html, $m, PREG_SET_ORDER);
         $counts = collect($m)->mapWithKeys(fn ($x) => [$x[1] => (int) $x[2]])->all();
         preg_match('/Show older \((\d+)\)/', $html, $older);
         file_put_contents($this->scratch('F4-notes-counts.json'), json_encode(['chips' => $counts, 'show_older' => $older[1] ?? null, 'oldest_visible' => str_contains($html, 'TEST health note')], JSON_PRETTY_PRINT));
@@ -502,7 +502,7 @@ class RecordDataTest extends TestCase
         $doorSaysIn = ($door['byDay']['2026-10-27']['in'] ?? null) !== null;
 
         $html = $this->actingAs($this->admin)->get(route('children.show', $child))->getContent();
-        preg_match('/<span class="cd c-(\w+)" title="Tue Oct 27/', $html, $m);
+        preg_match('/<span class="cr-cd (\w+)" title="Tue Oct 27/', $html, $m);
         $director = $this->actingAs($this->admin)->get(route('attendance.index', ['date' => '2026-10-27']))->viewData('attendanceMap');
 
         $observed = ['teacher_attendance_in' => $doorSaysIn, 'record_calendar_state' => $m[1] ?? null, 'director_attendance_has_row' => collect($director)->flatten()->isNotEmpty()];
@@ -516,7 +516,7 @@ class RecordDataTest extends TestCase
     {
         $child = $this->child();
         $html = $this->actingAs($this->admin)->get(route('children.show', $child))->getContent();
-        preg_match('/<a href="([^"]+)"[^>]*>Open register/', $html, $m);
+        preg_match('/<a[^>]*href="([^"]+)"[^>]*>Open register/', $html, $m);
         file_put_contents($this->scratch('G2-open-register.txt'), $m[1] ?? '');
         $this->assertMatchesRegularExpression('/transition|room=|child|'.$child->lan.'/i', $m[1] ?? '', 'Open register href: '.($m[1] ?? 'none'));
     }

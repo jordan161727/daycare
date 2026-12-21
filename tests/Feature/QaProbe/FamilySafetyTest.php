@@ -159,7 +159,9 @@ class FamilySafetyTest extends TestCase
         $this->postJson(route('kiosk.punch'), ['child_id' => $child->id, 'direction' => 'out'])->assertJson(['status' => 'not_authorised']);
         $this->assertNull(Attendance::where('child_id', $child->id)->first()->signed_out_at);
 
-        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $child->id, 'body' => 'TEST hello'])->assertOk();
+        // Nobody left who may be texted: the message is refused outright
+        // (24 Nov 2026) — and still nobody is texted.
+        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $child->id, 'body' => 'TEST hello'])->assertStatus(422);
         $this->assertSame([], self::$sent, 'a restricted person was texted');
     }
 
@@ -214,7 +216,11 @@ class FamilySafetyTest extends TestCase
         // exactly the body the record page's createPerson() sends
         $r = $this->actingAs($this->teacher)->postJson(route('people.store'), [
             'child_id' => $child->id, 'name' => 'TEST-Dad R', 'cell' => '716-555-0201', 'relationship' => 'Father', 'can_pickup' => true, 'is_emergency' => true,
-        ])->assertOk();
+        ])->assertStatus(409)->assertJsonPath('status', 'match');
+
+        // nothing was linked or ticked: the restricted dad is shown, not silently re-added
+        $this->assertSame(1, ChildPerson::where('child_id', $child->id)->count());
+        $this->assertFalse((bool) $this->linkOf($child, $dad)->can_pickup);
 
         $link = $this->linkOf($child, $dad);
         $kiosk = $this->postJson(route('kiosk.unlock'), ['pin' => '481902'])->json('children.0.can_collect');
@@ -396,8 +402,10 @@ class FamilySafetyTest extends TestCase
         $this->actingAs($this->admin)->postJson(route('people.link', $mum), ['child_id' => $leo->id, 'relationship' => 'Mother', 'can_pickup' => true, 'is_emergency' => true])->assertOk();
 
         // typing her again by hand with the same mobile does not make a second Mum
-        $r = $this->actingAs($this->admin)->postJson(route('people.store'), ['child_id' => $leo->id, 'name' => 'TEST-Mum Shared', 'cell' => '7165550601'])->assertOk();
-        $this->assertSame('linked_existing', $r->json('status'));
+        // (found and shown, already on Leo — nothing saved; QA, 15 Dec 2026)
+        $r = $this->actingAs($this->admin)->postJson(route('people.store'), ['child_id' => $leo->id, 'name' => 'TEST-Mum Shared', 'cell' => '7165550601'])->assertStatus(409);
+        $this->assertSame('match', $r->json('status'));
+        $this->assertTrue($r->json('match.already_linked'));
         $this->assertSame(1, Person::where('name', 'like', 'TEST-Mum%')->count());
 
         // editing her once changes her on both records
@@ -413,10 +421,12 @@ class FamilySafetyTest extends TestCase
         $ava = $this->child('Ava');
         $mum = $this->link($ava, 'TEST-Mum', '7165550601', ['relationship' => 'Mother', 'is_guardian' => true, 'gets_texts' => true, 'pays_fees' => true]);
 
-        $this->actingAs($this->admin)->postJson(route('people.store'), ['child_id' => $ava->id, 'name' => 'TEST-Mum', 'cell' => '7165550601', 'relationship' => 'Mother', 'can_pickup' => true, 'is_emergency' => true])->assertOk();
+        $this->actingAs($this->admin)->postJson(route('people.store'), ['child_id' => $ava->id, 'name' => 'TEST-Mum', 'cell' => '7165550601', 'relationship' => 'Mother', 'can_pickup' => true, 'is_emergency' => true])
+            ->assertStatus(409)->assertJsonPath('match.already_linked', true);
 
         $link = $this->linkOf($ava, $mum);
         $this->assertTrue($link->is_guardian, 'guardian tick wiped by re-adding her');
+        $this->assertFalse((bool) $link->can_pickup, 'pick-up ticked without asking');
     }
 
     public function test_D18_unlink_removes_from_this_child_only(): void
@@ -447,7 +457,7 @@ class FamilySafetyTest extends TestCase
 
         $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'room', 'room' => 'Toddler', 'body' => 'TEST room'])->assertOk();
         $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'everyone', 'body' => 'TEST all'])->assertOk();
-        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $ava->id, 'body' => 'TEST family'])->assertOk();
+        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $ava->id, 'body' => 'TEST family'])->assertOk();
 
         $to = array_unique(array_column(self::$sent, 'to'));
         $this->assertSame(['+17165550701'], array_values($to), json_encode(self::$sent));
@@ -474,7 +484,9 @@ class FamilySafetyTest extends TestCase
         $gone = $this->child('Leaving', 'Toddler', ['status' => 'Active', 'withdrawn_on' => '2026-10-27']);
         $this->link($gone, 'TEST-Leaver Parent', '7165550804', ['gets_texts' => true]);
 
-        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'room', 'room' => 'Toddler', 'body' => 'TEST room'])->assertOk();
+        // The leaver's was the only family in the room: refused outright
+        // (24 Nov 2026) — and still nobody is texted.
+        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'room', 'room' => 'Toddler', 'body' => 'TEST room'])->assertStatus(422);
         $this->assertSame([], self::$sent, 'texted family of a child whose last day (Oct 27) has passed: '.json_encode(self::$sent));
     }
 
@@ -488,8 +500,8 @@ class FamilySafetyTest extends TestCase
         $page = $this->actingAs($this->admin)->get(route('children.show', $gone))->getContent();
         $hasButton = str_contains($page, 'Message parents');
 
-        $r1 = $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $gone->id, 'body' => 'TEST to withdrawn']);
-        $r2 = $this->actingAs($this->teacher)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $arch->id, 'body' => 'TEST to archived']);
+        $r1 = $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $gone->id, 'body' => 'TEST to withdrawn']);
+        $r2 = $this->actingAs($this->teacher)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $arch->id, 'body' => 'TEST to archived']);
 
         $this->assertSame([], self::$sent, 'Message parents button on withdrawn record='.var_export($hasButton, true)
             .'; withdrawn HTTP '.$r1->status().' '.$r1->getContent().'; archived (teacher) HTTP '.$r2->status().' '.$r2->getContent()
@@ -500,7 +512,7 @@ class FamilySafetyTest extends TestCase
     {
         $ava = $this->child('Ava');
         $this->link($ava, 'TEST-Parent', '7165550901', ['gets_texts' => true]);
-        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $ava->id, 'body' => 'TEST before'])->assertOk();
+        $this->actingAs($this->admin)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $ava->id, 'body' => 'TEST before'])->assertOk();
         $thread = MessageThread::first();
         $ava->forceFill(['status' => 'Inactive', 'withdrawn_on' => '2026-10-28'])->save();
         self::$sent = [];
@@ -518,7 +530,7 @@ class FamilySafetyTest extends TestCase
         $show = $this->actingAs($this->admin)->get(route('children.show', $ava))->getContent();
         $this->assertStringContainsString(route('messages.index', ['child' => $ava->id]), $show);
 
-        $html = $this->actingAs($this->admin)->get(route('messages.index', ['child' => $ava->id]))->assertOk()->getContent();
+        $html = $this->actingAs($this->admin)->get(route('messages.index', ['child' => $ava->id, 'via' => 'text']))->assertOk()->getContent();
         $this->assertStringContainsString('TEST-Ticked (Mother)', $html);
         $this->assertStringContainsString('TEST-Restricted: restricted', $html);
     }

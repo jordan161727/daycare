@@ -296,13 +296,17 @@ class PeopleStepTest extends TestCase
             'child_id' => $first->id, 'name' => 'Kaylynn Adkins', 'cell' => '585-820-5029',
         ])->assertOk();
 
-        // The same woman typed out again on her second child's record. Not an
-        // error worth refusing — she has been found, not duplicated.
-        $this->actingAs($this->admin)->postJson(route('people.store'), [
+        // The same woman typed out again on her second child's record: found,
+        // not duplicated — and not linked until somebody says so (QA, 15 Dec
+        // 2026: a silent link once made a stranger cleared to collect).
+        $found = $this->actingAs($this->admin)->postJson(route('people.store'), [
             'child_id' => $second->id, 'name' => 'Kaylynn Adkins', 'cell' => '(585) 820 5029',
-        ])->assertOk()->assertJson(['status' => 'linked_existing']);
+        ])->assertStatus(409)->assertJson(['status' => 'match']);
 
         $this->assertSame(1, Person::count());
+        $this->assertSame(1, ChildPerson::count());
+
+        $this->actingAs($this->admin)->postJson(route('people.link', $found->json('match.id')), ['child_id' => $second->id])->assertOk();
         $this->assertSame(2, ChildPerson::count());
     }
 

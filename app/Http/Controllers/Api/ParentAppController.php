@@ -40,6 +40,9 @@ class ParentAppController extends Controller
             'connected' => true,
             'api' => 'parent',
             'centre' => config('daycare.company.name'),
+            // The centre's published front-desk number: signed out, "Forgot password?" sends a
+            // parent with no cell on file here, since no texted code can reach them (25 Nov 2026).
+            'office_line' => config('daycare.messages.office_line'),
             'server_time' => now()->toIso8601String(),
             'signed_in' => (bool) $parent,
             'parent' => $parent ? ['id' => $parent->id, 'name' => $parent->name] : null,
@@ -200,11 +203,14 @@ class ParentAppController extends Controller
         $person = $this->allowed($request, $thread);
         abort_if($thread->isAnnouncement(), 422, 'Announcements are one-way. Start an Office conversation instead.');
 
-        $prefix = $this->uploadFolder($person).'/';
+        // Exactly what POST /uploads hands back: one file name straight inside the parent's own
+        // folder. Not merely "starts with" it: "parent-7/../../payroll/x.pdf" starts with it too,
+        // and the signed link made for it would serve any private file (QA, 24 Nov 2026).
+        $own = '/^'.preg_quote($this->uploadFolder($person).'/', '/').'[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$/';
         $data = $request->validate([
             'body' => ['nullable', 'string', 'max:1600', 'required_without:media'],
             'media' => ['nullable', 'array', 'max:4', 'required_without:body'],
-            'media.*.path' => ['required', 'string', 'starts_with:'.$prefix],
+            'media.*.path' => ['required', 'string', 'max:255', 'regex:'.$own],
             'media.*.kind' => ['required', Rule::in(['photo', 'video'])],
         ]);
 

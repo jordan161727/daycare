@@ -252,20 +252,13 @@ class ChildRecordDemoSeeder extends Seeder
             $child->nickname = ['Bear', 'JJ', 'Sunny', 'Peanut', 'Bubba'][intdiv($i, 23) % 5];
         }
 
-        // Every alert as its own entry: how bad, what happens, what to do.
-        // Alerts already on file keep their words and gain the rest; a few
-        // children with none get one of each kind.
+        // Alerts already on file are left exactly as they are. This used to
+        // give each one a severity, a reaction and an action it did not have
+        // — "severe" on every other child, "Hives, upset stomach", "Avoid;
+        // antihistamine…" — and run over a copy of real data that put
+        // invented medical details on real children's allergies (QA, 17 Dec
+        // 2026). Only staff, from the family, fill those in.
         $alerts = $child->alerts ?? [];
-        foreach ($alerts as &$alert) {
-            if (! isset($alert['severity']) && ! isset($alert['action'])) {
-                $kind = $alert['type'] ?? 'note';
-                $alert['severity'] = $kind === 'allergy' ? ($i % 2 ? 'severe' : 'mild') : ($kind === 'medical' ? 'mild' : null);
-                $alert['reaction'] = $kind === 'allergy' ? 'Hives, upset stomach' : null;
-                $alert['action'] = ['allergy' => 'Avoid; antihistamine in the office if exposed', 'medical' => 'See the care plan in the office', 'court' => 'Call the office at once; order on file'][$kind] ?? null;
-                $alert['plan_on'] = in_array($kind, ['allergy', 'medical'], true) ? $today->copy()->subMonths(4)->toDateString() : null;
-            }
-        }
-        unset($alert);
         // Each example once, on the first child in its slot — not every 19th
         // child down the roll. Run over a big roll (a copy of real data) the
         // old "$i % 19" stamped the same invented court order, "No pickup by

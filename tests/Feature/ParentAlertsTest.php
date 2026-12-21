@@ -20,8 +20,9 @@ use Tests\TestCase;
 
 /**
  * What staff note on the register reaches the parents' app (17 Nov 2026):
- * the day's comment and a health check that found a symptom, as a push and
- * in the Daily report — only to that child's own family.
+ * a health check that found a symptom, as a push and in the Daily report —
+ * only to that child's own family. The day's comment is staff only since
+ * 18 Dec 2026.
  */
 class ParentAlertsTest extends TestCase
 {
@@ -73,35 +74,23 @@ class ParentAlertsTest extends TestCase
         $this->row = DoorAttendance::create(['child_id' => $this->mia->id, 'attendance_date' => now()->toDateString(), 'signed_in_at' => now()->setTime(8, 5), 'session' => 'am']);
     }
 
-    public function test_a_register_comment_pushes_to_the_family_and_shows_in_the_daily_report(): void
+    /**
+     * Messaging a family happens from Messages or the child's profile (Jordan,
+     * 18 Dec 2026). A register comment is for staff: no push, written or
+     * edited, and nothing in the app's Daily report.
+     */
+    public function test_a_register_comment_stays_with_staff(): void
     {
-        $this->row->comments()->create(['child_id' => $this->mia->id, 'user_id' => $this->teacher->id, 'tag' => CommentTag::Health->value, 'body' => 'fever']);
+        $comment = $this->row->comments()->create(['child_id' => $this->mia->id, 'user_id' => $this->teacher->id, 'tag' => CommentTag::Health->value, 'body' => 'fever']);
+        $comment->update(['body' => 'fever, called mum']);
 
-        Http::assertSent(fn ($r) => $r[0]['to'] === 'ExponentPushToken[kate]'
-            && $r[0]['body'] === 'Note from the room: fever'
-            && $r[0]['data']['kind'] === 'daily'
-            && $r[0]['data']['child_id'] === $this->mia->id);
-        Http::assertNotSent(fn ($r) => collect($r->data())->contains(fn ($m) => ($m['to'] ?? null) === 'ExponentPushToken[olivia]'));
+        Http::assertNothingSent();
 
         $this->withToken($this->signIn())->getJson("/api/parent/children/{$this->mia->id}/daily")
             ->assertOk()
-            ->assertJsonPath('note.body', 'fever')
-            ->assertJsonPath('note.author', 'Tina')
-            ->assertJsonPath('note.tag', 'Health');
+            ->assertJsonPath('note', null)
+            ->assertDontSee('fever, called mum');
     }
-
-    public function test_changing_the_words_pushes_again_but_retagging_does_not(): void
-    {
-        $comment = $this->row->comments()->create(['child_id' => $this->mia->id, 'user_id' => $this->teacher->id, 'tag' => CommentTag::Other->value, 'body' => 'Bring a hat']);
-        Http::fake(['exp.host/*' => Http::response(['data' => [['status' => 'ok']]])]);
-
-        $comment->update(['tag' => CommentTag::Belongings->value]);
-        Http::assertNothingSent();
-
-        $comment->update(['body' => 'Bring a hat and sunscreen']);
-        Http::assertSent(fn ($r) => $r[0]['body'] === 'Note updated: Bring a hat and sunscreen');
-    }
-
     public function test_a_symptom_at_drop_off_pushes_and_appears_in_the_timeline_but_normal_does_not(): void
     {
         $screening = app(HealthScreening::class);
@@ -124,7 +113,7 @@ class ParentAlertsTest extends TestCase
     {
         ParentNotificationPref::create(['person_id' => $this->kate->id, 'messages' => true, 'announcements' => true, 'daily' => false, 'photos' => true]);
 
-        $this->row->comments()->create(['child_id' => $this->mia->id, 'user_id' => $this->teacher->id, 'tag' => CommentTag::Health->value, 'body' => 'fever']);
+        app(HealthScreening::class)->record($this->row, HealthAudit::IN, 4, 'Felt warm', $this->teacher);
 
         Http::assertNothingSent();
     }

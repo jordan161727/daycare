@@ -89,10 +89,12 @@ Replying **STOP** to a text stops texts only. It does not lock anyone out of the
 `GET /ping`. No sign-in needed. It says whether the server answers and whether the token sent (if any) is a live parent token:
 
 ```json
-{ "connected": true, "api": "parent", "centre": "Little Angels Day Care Center", "server_time": "…", "signed_in": true, "parent": { "id": 1, "name": "Kate Testwell" } }
+{ "connected": true, "api": "parent", "centre": "Little Angels Day Care Center", "office_line": "(716) 555-0142", "server_time": "…", "signed_in": true, "parent": { "id": 1, "name": "Kate Testwell" } }
 ```
 
 Use it for a "can't reach the centre" banner in the app, or as the first request in Postman.
+
+`office_line` is the front desk. Signed out, "Forgot password?" shows it: a parent who joined with an invite code may have no cell on file, so no texted code can reach them.
 
 ### 4.1 Sign-in, step 1: text a code
 `POST /login/start`
@@ -195,6 +197,7 @@ A message:
   "body": "Picnic Friday, please bring sunscreen.",
   "media": [ { "kind": "photo", "url": "https://…signed link…" } ],
   "channel": "sms",
+  "urgent": false,
   "sent_at": "2026-11-06T09:49:00-05:00"
 }
 ```
@@ -202,6 +205,7 @@ A message:
 - `from.type` is `centre` (staff) or `parent`.
 - `from.is_me` is `true` on this parent's own messages; draw those on the right.
 - `channel` is `sms` or `app`, showing how the message travelled.
+- `urgent` is `true` when staff switched on **Urgent** (added 9 Dec 2026). Mark the message clearly, for example with a red "Urgent" tag above the bubble. An urgent message is also texted to the parents with Texts ticked, so the parent may see the same words by SMS, starting "URGENT:". The thread list's `last_message` carries `urgent` too.
 - `media.url` is a signed link that lasts 30 days. Load it straight into an `<Image>`; it needs no token.
 
 ### 4.7 Send a message
@@ -256,6 +260,12 @@ Use `data.thread_id` to open the right conversation when the notification is tap
 
 A parent who switches **messages** or **announcements** off (§4.17) gets no push of that kind. Texts are not affected.
 
+An **urgent** message (added 9 Dec 2026) is pushed even to a parent who switched messages off. Its title starts `Urgent · ` and its data carries `"urgent": true`:
+```json
+{ "title": "Urgent · Mateo · PreK", "body": "Mateo is not feeling well…", "data": { "thread_id": 1, "message_id": 8, "urgent": true } }
+```
+Show it with sound, and as a time-sensitive notification on iOS (`interruptionLevel: "timeSensitive"`) if the app can.
+
 **Register pushes (added 17 Nov 2026).** When staff write or change the day's comment on the attendance screen, or record a drop-off or pick-up health check that isn't Normal, the child's parents (the same people §2 lets in, less anyone with **daily** switched off) receive:
 ```json
 { "title": "Mia · Toddler", "body": "Note from the room: fever", "data": { "kind": "daily", "child_id": 1, "date": "2026-11-16" } }
@@ -306,13 +316,33 @@ These endpoints read what the centre already records, and invent nothing. Each n
 The links are signed, like `media.url` (§4.6), and need no token.
 
 ### 4.14 Calendar
-`GET /events?month=2026-11`. `month` is optional and defaults to this month.
+`GET /events?month=2026-12`. `month` is optional and defaults to this month.
 
 ```json
-{ "month": "2026-11", "events": [ { "id": 3, "date": "2026-11-26", "kind": "closed", "title": "Thanksgiving", "detail": null } ] }
+{
+  "month": "2026-12",
+  "events": [
+    { "id": 4, "date": "2026-12-04", "end_date": null, "kind": "event", "title": "Picture day", "detail": "Best smiles!", "start_time": "09:00", "end_time": "11:00", "rooms": null },
+    { "id": 7, "date": "2026-12-07", "end_date": null, "kind": "event", "title": "Pumpkin patch", "detail": null, "start_time": null, "end_time": null, "rooms": ["Toddler"] },
+    { "id": 5, "date": "2026-12-23", "end_date": null, "kind": "early_close", "title": "Early close", "detail": null, "start_time": null, "end_time": "15:00", "rooms": null },
+    { "id": 3, "date": "2026-12-25", "end_date": null, "kind": "closed", "title": "Christmas Day", "detail": null, "start_time": null, "end_time": null, "rooms": null }
+  ]
+}
 ```
 
-Today the events are the centre's closure days (`closure_days`, including generated holidays), all with `kind: "closed"`. Other events will join them when the centre has an events list.
+Staff set these on the **Calendar** page (added 9 Dec 2026). They come sorted by date, then by start time.
+
+| `kind` | Meaning | Times |
+|---|---|---|
+| `closed` | The centre is shut (a holiday, a snow day). | none |
+| `early_close` | Open, but closing early. | `end_time` is when it closes |
+| `event` | Open as normal: picture day, a field trip, a party. | `start_time` / `end_time`; either may be `null` (all day) |
+
+- `end_date` is the last day of an entry that runs over several days, else `null`. An entry that started in an earlier month and is still running is included.
+- `rooms` is `null` for the whole centre, or the rooms the entry is for. A parent receives the whole centre's entries and those for their own children's rooms only.
+- Times are `HH:mm`, 24-hour, in the centre's time zone.
+- `id` is unique within a `kind`, not across kinds, so key a list by `kind` + `id`.
+- Adding a calendar entry sends nothing to families. If the office also wants to tell everyone, they send an announcement from Messages (§4.5).
 
 ### 4.15 Report an absence
 `POST /absences`
@@ -341,7 +371,7 @@ The report is saved in `parent_absence_reports`, and posted as a message from th
 {
   "code": null,
   "expires_at": null,
-  "code_hint": "Use your own door PIN at the front-desk kiosk. Ask the office if you need one.",
+  "code_hint": "Use your own door PIN at the front door kiosk. Ask the office if you need one.",
   "people": [
     { "id": 5, "name": "Dan Testwell", "relation": "Father", "is_parent": true },
     { "id": 4, "name": "Kate Testwell", "relation": "Mother", "is_parent": true }
@@ -469,9 +499,9 @@ export type Me = { id: number; name: string; cell: string; email: string | null;
   centre: { name: string; classroom_line: string; office_line: string } };
 export type Thread = { id: number; kind: 'room' | 'office' | 'ann'; kind_label: string; title: string;
   child: { id: number; name: string } | null; can_reply: boolean; unread: number;
-  last_message: { id: number; preview: string; from_me: boolean; sent_at: string } | null; last_message_at: string | null };
+  last_message: { id: number; preview: string; from_me: boolean; urgent: boolean; sent_at: string } | null; last_message_at: string | null };
 export type Message = { id: number; thread_id: number; from: { type: 'centre' | 'parent'; name: string; is_me: boolean };
-  body: string | null; media: { kind: 'photo' | 'video'; url: string }[]; channel: 'sms' | 'app'; sent_at: string };
+  body: string | null; media: { kind: 'photo' | 'video'; url: string }[]; channel: 'sms' | 'app'; urgent: boolean; sent_at: string };
 ```
 
 ### 6.4 Sign-in
@@ -617,14 +647,14 @@ Each browser tab is its own parent.
 | Parent's mobile | Who | Expect |
 |---|---|---|
 | 585-555-0134 | Kate: Mia (Toddler) and Leo (PreK) | Signs in; sees Mia's Room and Office conversations and the announcement |
-| 585-555-0135 | Dan: Mia | Signs in; sees the **same** Mia conversations as Kate |
+| 585-555-0135 | Dan: Mia | No code: Kate is Mia's App parent, and one parent a child uses the app |
 | 585-555-0177 | Olivia: Ava | Signs in; sees only Ava's |
 | 585-555-0188 | Nora: Texts not ticked | No code |
 | 585-555-0199 | Rex: court restriction | No code |
 
 **4. Things to try**
 1. Kate replies in Mia's Room conversation. On the staff page it appears as *Kate Testwell · via the parent app*, marked unread. The Toddler teacher sees it too; an Office reply is hidden from the teacher.
-2. Staff reply from the Messages page. Within 5 seconds it appears in Kate's tester tab, and in Dan's.
+2. Staff reply from the Messages page. Within 5 seconds it appears in Kate's tester tab.
 3. Open the announcement. There's no reply box; use **Office · Mia** to write to the office instead.
 4. Sign in as Olivia in a third tab. Nothing of Mia's or Leo's is there.
 5. On the staff side, open Mia's record → Family & pick-up → Edit Kate → untick **Texts** → Save. Kate's tester shows nothing for Mia on its next refresh.

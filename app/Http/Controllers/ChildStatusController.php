@@ -83,6 +83,16 @@ class ChildStatusController extends Controller
             : $child->first_name.'\'s last day is '.$last->format('l, M j').'. They stay on check-in until then and come off the roll the morning after.');
     }
 
+    /** A withdrawal still to come, called off: they stay. */
+    public function cancelWithdrawal(Request $request, Child $child)
+    {
+        abort_unless($child->isLeaving(), 422, $child->first_name.' has no withdrawal waiting to be cancelled.');
+
+        $this->enrollment->cancelWithdrawal($child);
+
+        return redirect()->route('children.show', $child)->with('success', $child->first_name.'\'s withdrawal is cancelled — they stay enrolled.');
+    }
+
     /** Withdrawn → Active. */
     public function reenroll(Request $request, Child $child)
     {

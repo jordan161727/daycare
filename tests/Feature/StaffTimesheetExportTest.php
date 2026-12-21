@@ -98,8 +98,11 @@ class StaffTimesheetExportTest extends TestCase
 
         $mine = $rows->firstWhere(1, 'Grace Hopper');
 
-        $this->assertSame('Missing time out', $mine[8]);
-        $this->assertNull($mine[7], 'No time out happened, so the column stays empty rather than inventing one.');
+        // B-32: "No clock-out", at 0 hours until it is put right.
+        $this->assertSame('No clock-out', $mine[10]);
+        $this->assertSame('', $mine[7], 'No time out happened, so the column stays empty rather than inventing one.');
+        $this->assertSame('8:00 AM–no out', $mine[8]);
+        $this->assertSame('0.00', $mine[9]);
     }
 
     public function test_the_role_filter_rides_along_so_the_file_is_the_page(): void

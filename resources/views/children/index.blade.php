@@ -58,6 +58,9 @@
                      never added into All, and the tab is a setting (Settings
                      › Children) because a centre that has never archived
                      anybody should not be offered an empty drawer. --}}
+                {{-- What the number counts, since three pages count children three
+                     ways (QA, 22 Dec 2026): Family app and DSS say theirs too. --}}
+                <div style="display: flex; flex-direction: column; gap: 4px;">
                 <div style="display: flex; gap: 2px; background: #f2f4f9; border-radius: 999px; padding: 3px; flex-wrap: wrap;" class="dark:!bg-white/10" data-status-tabs>
                     @foreach(['Active', 'Pending', 'Inactive'] as $option)
                         <a href="{{ route('children.index', $keep + ['status' => $option]) }}" class="seg {{ $status === $option ? 'on' : '' }}" data-count="{{ $option }}" data-keep @if($status === $option) aria-current="true" @endif>{{ \App\Models\Child::statusLabel($option) }} <span class="ml-0.5 opacity-60">{{ $statusCounts[$option] ?? 0 }}</span></a>
@@ -66,6 +69,8 @@
                         <a href="{{ route('children.index', $keep + ['status' => \App\Models\Child::ARCHIVED]) }}" class="seg {{ $archivedTab ? 'on' : '' }}" data-count="Archived" data-keep @if($archivedTab) aria-current="true" @endif>Archived <span class="ml-0.5 opacity-60">{{ $archivedCount }}</span></a>
                     @endif
                     <a href="{{ route('children.index', $keep + ['status' => $allStatus]) }}" class="seg {{ $status === '' ? 'on' : '' }}" data-count="all" data-keep @if($status === '') aria-current="true" @endif>All <span class="ml-0.5 opacity-60">{{ $rollCount }}</span></a>
+                </div>
+                @if($status === 'Active')<span class="muted" style="font-size: 11.5px; padding-left: 10px;" data-count-note>Every record started and not left, private pay and DSS. A child entered twice counts twice.</span>@endif
                 </div>
 
                 <div style="margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
@@ -167,8 +172,10 @@
                             <th class="sortable {{ $sort === 'lan' ? 'on' : '' }} sticky left-0 z-20 w-[4rem] bg-white dark:bg-slate-900" style="width: 4rem; min-width: 4rem; box-sizing: border-box;"><a href="{{ $sortUrl('lan') }}">LAN{{ $arrow('lan') }}</a></th>
                             <th class="sortable {{ $sort === 'last_name' ? 'on' : '' }} sticky left-[4rem] z-20 bg-white dark:bg-slate-900"><a href="{{ $sortUrl('last_name') }}">Child{{ $arrow('last_name') }}</a></th>
                             <th class="sortable {{ $sort === 'classroom' ? 'on' : '' }}"><a href="{{ $sortUrl('classroom') }}">Room{{ $arrow('classroom') }}</a></th>
-                            <th class="sortable {{ $sort === 'dob' ? 'on' : '' }}"><a href="{{ $sortUrl('dob') }}" title="Date of birth, month/day/year — earliest first">DOB{{ $arrow('dob') }}</a></th>
-                            <th class="sortable {{ $sort === 'age' ? 'on' : '' }}"><a href="{{ $sortUrl('age') }}" title="Youngest first">Age{{ $arrow('age') }}</a></th>
+                            {{-- Age with the date of birth under it, one column rather
+                                 than two: the second column was what pushed Record off
+                                 the right of a laptop. ?sort=dob still works. --}}
+                            <th class="sortable {{ in_array($sort, ['age', 'dob'], true) ? 'on' : '' }}"><a href="{{ $sortUrl('age') }}" title="Age, with the date of birth (month/day/year) under it — youngest first">Age{{ $arrow('age') }}{{ $arrow('dob') }}</a></th>
                             <th class="sortable {{ $sort === 'schedule' ? 'on' : '' }}"><a href="{{ $sortUrl('schedule') }}" title="Earliest drop-off first">Schedule{{ $arrow('schedule') }}</a></th>
                             <th>Pay</th>
                             <th>Guardian</th>
@@ -180,7 +187,8 @@
                         @forelse($children as $child)
                             @php($url = route('children.show', $child))
                             @php($guardian = $child->guardianLink())
-                            @php($missing = $child->missingItems())
+                            {{-- The one completeness check (Child::recordChecks): "Complete" here means the record says 100%. --}}
+                            @php($missing = $child->recordGaps())
                             @php($alerts = $child->alertList())
                             {{-- The search finds the name either way round, whichever
                                  order Settings shows it in, and the nickname (QA #40).
@@ -201,14 +209,19 @@
                                          2026); the column still sorts by surname. --}}
                                     <div class="att-person" style="display: flex; align-items: center; gap: 10px;">
                                         <span class="att-avatar av"><x-child-avatar :child="$child" /></span>
-                                        <a href="{{ $url }}" class="att-name dark:!text-slate-100" style="font-weight: 600; color: #1c2130;">{{ $child->displayName() }}@if(filled($child->nickname))<span style="font-weight: 500; color: #8a90a0;"> ({{ $child->nickname }})</span>@endif</a>
+                                        {{-- Wraps at a set width (.ch-name): real names run to
+                                             "Diebel-Whitmore, Hazel-Mae (Haze or Mae)", and one of
+                                             those on one line widened the column for every row. --}}
+                                        <a href="{{ $url }}" class="att-name ch-name dark:!text-slate-100" style="font-weight: 600; color: #1c2130;" title="{{ $child->displayName() }}{{ filled($child->nickname) ? ' ('.$child->nickname.')' : '' }}">{{ $child->displayName() }}@if(filled($child->nickname))<span style="font-weight: 500; color: #8a90a0;"> ({{ $child->nickname }})</span>@endif</a>
                                     </div>
                                 </td>
                                 {{-- The room's colour square, as the mock-up has it, and the
                                      animal the rest of the app knows the room by. --}}
                                 <td><span style="display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: {{ $roomColours[$child->classroom] ?? '#c3cbe0' }}; margin-right: 6px; vertical-align: 1px;"></span><x-room-icon :room="$child->classroom" size="text-sm" /> {{ $child->classroom ?: '—' }}</td>
-                                <td class="muted" style="font-variant-numeric: tabular-nums;">{{ $child->ageLabel() ?? '—' }}</td>
-                                <td class="muted">{{ $child->ageInWords() ?? '—' }}</td>
+                                <td class="muted" style="white-space: nowrap; line-height: 1.3;">
+                                    {{ $child->ageInWords() ?? '—' }}
+                                    @if($child->ageLabel())<span style="display: block; font-size: 11px; font-variant-numeric: tabular-nums;" class="faint">{{ $child->ageLabel() }}</span>@endif
+                                </td>
                                 <td>
                                     <div style="display: flex; flex-direction: column; gap: 3px;">
                                         @php($days = $child->scheduleDays() ?? [])
@@ -222,18 +235,21 @@
                                 <td><span class="pill {{ $child->isDss() ? 'info' : 'mut' }}">{{ $child->isDss() ? 'DSS' : 'Private pay' }}</span></td>
                                 <td style="font-size: 13px;">
                                     <div style="display: flex; flex-direction: column;">
-                                        <span style="font-weight: 600;">{{ $guardian?->person?->name ?? '—' }}</span>
-                                        <span style="font-size: 12px;" class="muted">{{ \App\Models\Person::displayPhone($guardian?->person?->cell) ?? ($guardian ? '' : 'Add a guardian') }}</span>
+                                        <span class="ch-clip" style="font-weight: 600;" title="{{ $guardian?->person?->name }}">{{ $guardian?->person?->name ?? '—' }}</span>
+                                        <span style="font-size: 12px;" class="muted ch-clip">{{ \App\Models\Person::displayPhone($guardian?->person?->cell) ?? ($guardian ? '' : 'Add a guardian') }}</span>
                                     </div>
                                 </td>
-                                <td>
+                                <td class="ch-wrap">
                                     @foreach($alerts as $alert)
                                         {{-- How bad, on the chip itself (QA E3): a severe allergy reads as one from the list. --}}
                                         {{-- Its own colour and icon per kind (<x-child-alert>, QA 16 Nov 2026). --}}
-                                        <x-child-alert :alert="$alert" :label="false" :limit="40" style="margin: 0 4px 3px 0;" />
+                                        {{-- 24 characters, not 40: one long allergy line made the
+                                             column wide enough to push Record off a laptop. The
+                                             chip's hover still carries the whole text. --}}
+                                        <x-child-alert :alert="$alert" :label="false" :limit="24" style="margin: 0 4px 3px 0;" />
                                     @endforeach
                                 </td>
-                                <td>
+                                <td class="ch-wrap">
                                     @if($child->isPending())
                                         <span class="pill info" style="margin-right: 4px;">{{ $child->enrolled_on ? 'Starts '.$child->enrolled_on->format('M j') : 'Pending' }}</span>
                                     @elseif($child->status === 'Active' && $child->enrolled_on && $child->enrolled_on->toDateString() > now(config('app.timezone'))->toDateString())
@@ -252,9 +268,9 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="10" style="padding: 48px 12px; text-align: center;" class="muted">{{ $rollCount === 0 ? 'No children have been added yet.' : ($status !== '' && $room === '' && $pay === '' && $gap === '' ? 'Nobody on the roll is '.strtolower(\App\Models\Child::statusLabel($status)).' right now.' : 'Nobody matches these filters.') }}</td></tr>
+                            <tr><td colspan="9" style="padding: 48px 12px; text-align: center;" class="muted">{{ $rollCount === 0 ? 'No children have been added yet.' : ($status !== '' && $room === '' && $pay === '' && $gap === '' ? 'Nobody on the roll is '.strtolower(\App\Models\Child::statusLabel($status)).' right now.' : 'Nobody matches these filters.') }}</td></tr>
                         @endforelse
-                        @include('children.partials.search-empty', ['searchHays' => $searchHays ?? [], 'colspan' => 10])
+                        @include('children.partials.search-empty', ['searchHays' => $searchHays ?? [], 'colspan' => 9])
                     </tbody>
                 </table>
             @endif

@@ -51,7 +51,8 @@ class ChildDuplicateCheckTest extends TestCase
         $response = $this->actingAs($this->admin)
             ->getJson(route('children.duplicate-check', ['first_name' => ' jace', 'last_name' => 'MILLER', 'birth_date' => '01/07/2020']))
             ->assertOk()
-            ->assertJsonPath('count', 5)
+            // The name alone: the Jace born 2021 is the same name, so a sixth match.
+            ->assertJsonPath('count', 6)
             ->assertJsonCount(5, 'matches')
             ->assertJsonPath('matches.0', [
                 'id' => $jaces[0]->id,
@@ -66,9 +67,11 @@ class ChildDuplicateCheckTest extends TestCase
         $this->assertSame(['10102', '10103', '10104', '10105', '10106'], array_column($response->json('matches'), 'lan'));
         $this->assertSame(['Active', 'Pending', Child::statusLabel('Inactive'), Child::statusLabel('Archived'), 'Pending'], array_column($response->json('matches'), 'status'));
 
-        // Y-m-d reads the same.
-        $this->actingAs($this->admin)->getJson(route('children.duplicate-check', ['first_name' => 'Jace', 'last_name' => 'Miller', 'birth_date' => '2020-01-07']))
-            ->assertJsonPath('count', 5);
+        // No birthday needed, and a different one changes nothing.
+        $this->actingAs($this->admin)->getJson(route('children.duplicate-check', ['first_name' => 'Jace', 'last_name' => 'Miller']))
+            ->assertJsonPath('count', 6);
+        $this->actingAs($this->admin)->getJson(route('children.duplicate-check', ['first_name' => 'Jace', 'last_name' => 'Miller', 'birth_date' => '05/05/2019']))
+            ->assertJsonPath('count', 6);
     }
 
     public function test_the_endpoint_leaves_out_the_record_being_edited_and_caps_the_list(): void
@@ -87,15 +90,13 @@ class ChildDuplicateCheckTest extends TestCase
             ->assertJsonCount(5, 'matches');
     }
 
-    public function test_the_endpoint_needs_a_name_and_a_whole_date(): void
+    public function test_the_endpoint_needs_both_names(): void
     {
         $this->fiveJaces();
 
         foreach ([
             ['first_name' => '', 'last_name' => 'Miller', 'birth_date' => '01/07/2020'],
             ['first_name' => 'Jace', 'last_name' => '  ', 'birth_date' => '01/07/2020'],
-            ['first_name' => 'Jace', 'last_name' => 'Miller', 'birth_date' => '13/45/2020'],
-            ['first_name' => 'Jace', 'last_name' => 'Miller', 'birth_date' => '01/07/20x'],
             ['first_name' => 'Ava', 'last_name' => 'Miller', 'birth_date' => '01/07/2020'],
         ] as $query) {
             $this->actingAs($this->admin)->getJson(route('children.duplicate-check', $query))
@@ -124,26 +125,29 @@ class ChildDuplicateCheckTest extends TestCase
             ->assertSessionHasErrors(['duplicate', 'activation', 'mother_name', 'emergency_contact'])
             ->assertSessionHas('duplicate_of', $jaces[0]->id);
         $this->assertStringContainsString('LAN 10102', session('errors')->first('duplicate'));
-        $this->assertStringEndsWith('Open that record, or press "Continue anyway" if this is a different child.', session('errors')->first('duplicate'));
+        $this->assertStringEndsWith('Two children can’t share a name — open that record instead, or, if this really is another child, add a middle name or initial to tell them apart.', session('errors')->first('duplicate'));
         $this->assertSame(5, Child::count());
 
         // And alongside an ordinary field error too.
         $this->actingAs($this->admin)->post(route('children.store'), ['first_name' => 'Jace', 'last_name' => 'Miller', 'status' => 'Pending', 'birth_date' => '01/07/2020', 'gender' => 'nonsense'])
             ->assertSessionHasErrors(['duplicate', 'gender']);
 
-        // The page comes back with the banner and Continue anyway.
+        // The page comes back with the banner and a way to the record — and no way past.
         $this->actingAs($this->admin)->get(route('children.create'))
             ->assertSee('data-duplicate', false)
-            ->assertSee('Continue anyway', false)
+            ->assertDontSee('Continue anyway', false)
+            ->assertDontSee('name="confirm_duplicate"', false)
             ->assertSee('href="'.route('children.show', $jaces[0]).'"', false);
 
-        // Continue anyway: only the Active refusal is left.
-        $this->actingAs($this->admin)->post(route('children.store'), ['first_name' => 'Jace', 'last_name' => 'Miller', 'status' => 'Active', 'birth_date' => '01/07/2020', 'confirm_duplicate' => '1'])
-            ->assertSessionHasErrors('activation')
-            ->assertSessionDoesntHaveErrors('duplicate');
+        // The old override words are refused too (16 Dec 2026), as is another birthday.
+        foreach ([['confirm_duplicate' => '1'], ['allow_duplicate' => '1'], ['birth_date' => '05/05/2019']] as $extra) {
+            $this->actingAs($this->admin)->post(route('children.store'), $extra + ['first_name' => 'Jace', 'last_name' => 'Miller', 'status' => 'Pending', 'birth_date' => '01/07/2020'])
+                ->assertSessionHasErrors('duplicate');
+        }
         $this->assertSame(5, Child::count());
 
-        $this->actingAs($this->admin)->post(route('children.store'), ['first_name' => 'Jace', 'last_name' => 'Miller', 'status' => 'Pending', 'birth_date' => '01/07/2020', 'confirm_duplicate' => '1'])
+        // A middle initial tells them apart.
+        $this->actingAs($this->admin)->post(route('children.store'), ['first_name' => 'Jace R.', 'last_name' => 'Miller', 'status' => 'Pending'])
             ->assertSessionHasNoErrors();
         $this->assertSame(6, Child::count());
     }
@@ -198,19 +202,19 @@ class ChildDuplicateCheckTest extends TestCase
         $this->assertSame([], $result['errors']);
 
         $this->assertFalse($result['shownAtFirst']);
-        $this->assertSame(0, $result['fetchesBeforeWholeDate'], 'half a date is not checked');
-        $this->assertFalse($result['shownBeforeWholeDate']);
+        $this->assertSame(0, $result['fetchesFirstNameOnly'], 'not checked on a first name alone');
+        $this->assertFalse($result['shownFirstNameOnly']);
         $this->assertSame(0, $result['fetchesTooSoon'], 'the check waits for typing to stop');
         $this->assertCount(1, $result['fetches']);
         $this->assertStringContainsString('first_name=Jace', $result['fetches'][0]);
         $this->assertStringContainsString('last_name=Miller', $result['fetches'][0]);
-        $this->assertStringContainsString('birth_date=01%2F07%2F2020', $result['fetches'][0]);
+        $this->assertStringNotContainsString('birth_date', $result['fetches'][0]);
         $this->assertTrue($result['shown']);
-        $this->assertSame('A child named Jace Miller born 01/07/2020 already exists (LAN 10102) and 4 more.', $result['text']);
+        $this->assertSame('A child named Jace Miller born 01/07/2020 is already on file (LAN 10102) and 4 more. Two children can’t share a name — open that record, or add a middle name or initial if this is another child.', $result['text']);
         $this->assertSame(['/children/1', '/children/2'], $result['links']);
-        $this->assertTrue($result['heldWithoutConfirm'], 'saving past the warning needs Continue anyway');
-        $this->assertSame('1', $result['confirmPosts']);
-        $this->assertFalse($result['heldWithConfirm']);
+        $this->assertTrue($result['held'], 'the save is held while the name is on file');
+        $this->assertFalse($result['confirmBox'], 'no Continue anyway');
+        $this->assertTrue($result['heldAgain']);
     }
 
     private function node(): ?string

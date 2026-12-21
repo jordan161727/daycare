@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Child;
+use App\Services\EnrollmentFormFields;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -116,8 +117,13 @@ class ChildDocumentController extends Controller
                 ];
             }
 
+            $notOnForm = $data['_not_on_form'] ?? [];
+            unset($data['_not_on_form']);
+
             session()->put(self::SESSION_KEY.'.'.$token, [
                 'fields' => $data,
+                // What the form did not say (B-35): flagged on the review page.
+                'not_on_form' => $notOnForm,
                 // The first page under the old keys, so nothing that reads them changes.
                 'path' => $stored[0]['path'],
                 'mime' => $stored[0]['mime'],
@@ -158,11 +164,16 @@ class ChildDocumentController extends Controller
     {
         $fields = ['child_name','first_name','last_name','nickname','address','city','zip','telephone','birth_date','mother_name','mother_address','mother_home_phone','mother_employer','mother_work_phone','mother_fax','mother_cell','mother_email','mother_title','mother_ssn','father_name','father_address','father_home_phone','father_employer','father_work_phone','father_fax','father_cell','father_email','father_title','father_ssn','email_address','parents_status','responsible_for_payment','emergency_contact','secondary_emergency_contact','emergency_telephone','emergency_relationship','emergency_license_number','pickup_1_name','pickup_1_address','pickup_1_telephone','pickup_1_alternate','pickup_1_relationship','pickup_1_license_number','pickup_2_name','pickup_2_address','pickup_2_telephone','pickup_2_alternate','pickup_2_relationship','pickup_2_license_number','pickup_3_name','pickup_3_address','pickup_3_telephone','pickup_3_alternate','pickup_3_relationship','pickup_3_license_number','other_notes','important_notes','enrolled_on'];
 
+        // B-35 (Dec 2026): never asked for, so never filled — the review form
+        // showed its own defaults (07:30 / 18:00) as if read off the form.
+        // Read as written, then turned into form values by EnrollmentFormFields.
+        $fields = array_merge($fields, EnrollmentFormFields::CHECKED);
+
         // Asked for by name, then folded into the notes below: the record has
         // no column for them, and a key the model is not asked for it does not fill.
         $extras = ['known_allergies', 'special_needs', 'pediatrician', 'pediatrician_address', 'pediatrician_telephone', 'dentist', 'dentist_telephone', 'insurance_carrier', 'insurance_membership', 'insurance_group', 'child_health_plus_info', 'emergency_treatment_consent', 'sunscreen_brand', 'diaper_ointment_brand'];
 
-        $parts = [['text' => 'Extract this daycare enrollment form as JSON. '.(count($pages) > 1 ? 'The '.count($pages).' images are the pages of ONE form for ONE child, in order; read them together. ' : '').'Return only these keys; use empty strings for missing values and YYYY-MM-DD for birth_date and enrolled_on: '.implode(', ', array_merge($fields, $extras)).'. known_allergies is the "Known Allergies" line; special_needs is anything written under SPECIAL NEEDS; pediatrician, pediatrician_address and pediatrician_telephone are the MEDICAL INFORMATION pediatrician line, dentist and dentist_telephone the dentist line; insurance_carrier, insurance_membership and insurance_group are the CONSENT FOR EMERGENCY TREATMENT insurance line; child_health_plus_info is yes or no; emergency_treatment_consent is yes or no as initialled; sunscreen_brand and diaper_ointment_brand are the SUNSCREEN/DIAPER RASH OINTMENT PERMISSION brands. On the form, mother_ssn and father_ssn are the fields labelled "Social Security #" (also written "Social Security Number", "SS#" or "SSN") in the mother and father sections; copy the digits as written, keeping any dashes. enrolled_on is the field labelled simply "Date" on the second page, directly below the line "Authorized parent signature" in the block that begins "The above information is accurate to the best of my knowledge"; it is the date the parent signed and dated the form, and it is the enrollment date. Read it from there even though the label says only "Date". Ignore the "Start Date" and other boxes in the "FOR OFFICE USE ONLY" section, and do not use the birth date.']];
+        $parts = [['text' => 'Extract this daycare enrollment form as JSON. '.(count($pages) > 1 ? 'The '.count($pages).' images are the pages of ONE form for ONE child, in order; read them together. ' : '').'Return only these keys; use empty strings for missing values and YYYY-MM-DD for birth_date and enrolled_on: '.implode(', ', array_merge($fields, $extras)).'. known_allergies is the "Known Allergies" line; special_needs is anything written under SPECIAL NEEDS; pediatrician, pediatrician_address and pediatrician_telephone are the MEDICAL INFORMATION pediatrician line, dentist and dentist_telephone the dentist line; insurance_carrier, insurance_membership and insurance_group are the CONSENT FOR EMERGENCY TREATMENT insurance line; child_health_plus_info is yes or no; emergency_treatment_consent is yes or no as initialled; sunscreen_brand and diaper_ointment_brand are the SUNSCREEN/DIAPER RASH OINTMENT PERMISSION brands. On the form, mother_ssn and father_ssn are the fields labelled "Social Security #" (also written "Social Security Number", "SS#" or "SSN") in the mother and father sections; copy the digits as written, keeping any dashes. enrolled_on is the field labelled simply "Date" on the second page, directly below the line "Authorized parent signature" in the block that begins "The above information is accurate to the best of my knowledge"; it is the date the parent signed and dated the form, and it is the enrollment date. Read it from there even though the label says only "Date". Ignore the "Start Date" and other boxes in the "FOR OFFICE USE ONLY" section, and do not use the birth date. schedule_days is the days the child attends, copied as written (for example "Mon, Wed, Fri", "M/W/F", "Monday-Friday" or "5 days"); gender is the child\'s sex as written (for example "Female", "F", "Boy"); state is the state of the child\'s home address as written, read from the address line when there is no separate state line; drop_off_time and pick_up_time are the drop-off and pick-up times as written (for example "8:00 AM"). Leave any of these empty when the form does not say; never guess one.']];
         foreach ($pages as $page) {
             $parts[] = ['inline_data' => ['mime_type' => $page->getMimeType(), 'data' => base64_encode(file_get_contents($page->getRealPath()))]];
         }
@@ -174,12 +185,36 @@ class ChildDocumentController extends Controller
         $data = json_decode(data_get($response->json(), 'candidates.0.content.parts.0.text'), true, 512, JSON_THROW_ON_ERROR);
         $data = self::foldExtrasIntoNotes(array_intersect_key($data, array_flip(array_merge($fields, $extras))));
         $data = array_intersect_key($data, array_flip($fields));
+
+        [$checked, $notOnForm] = EnrollmentFormFields::read($data);
+        $data = array_diff_key($data, array_flip(EnrollmentFormFields::CHECKED)) + $checked;
+        $data['_not_on_form'] = $notOnForm;
+
+        // What came back, by field name only — no values, nothing personal —
+        // so a form that reads short can be told apart from one that was read
+        // and mapped wrong (B-35).
+        Log::info('Child document import read.', [
+            'pages' => count($pages),
+            'returned' => array_keys(array_filter($data, fn ($v, $k) => $k !== '_not_on_form' && filled($v), ARRAY_FILTER_USE_BOTH)),
+            'not_on_form' => array_keys(array_filter($notOnForm, fn ($said) => $said === null)),
+            'unreadable' => array_keys(array_filter($notOnForm, fn ($said) => $said !== null)),
+        ]);
         // Both dates come back however they were written on the form; the
         // <input type="date"> on the review screen only accepts Y-m-d.
         foreach (['birth_date', 'enrolled_on'] as $dateField) {
             if (blank($data[$dateField] ?? null)) continue;
-            foreach (['Y-m-d', 'd/m/Y', 'd-m-Y', 'm/d/Y', 'F j Y', 'F j, Y', 'M j Y', 'M j, Y', 'j F Y', 'j M Y'] as $format) {
-                try { $data[$dateField] = Carbon::createFromFormat($format, trim($data[$dateField]))->format('Y-m-d'); break; } catch (\Throwable) { }
+            // Month first, as the centre writes a date (QA C-06, Dec 2026):
+            // 03/15/2024 is March 15. A day-first reading is only a fallback
+            // for a date that cannot be month-first (15/03/2024), and a
+            // reading that overflows (a "month 15" rolled into next year) is
+            // refused rather than pre-filled as a wrong birthday.
+            foreach (['Y-m-d', 'm/d/Y', 'm-d-Y', 'd/m/Y', 'd-m-Y', 'F j Y', 'F j, Y', 'M j Y', 'M j, Y', 'j F Y', 'j M Y'] as $format) {
+                $parsed = \DateTime::createFromFormat('!'.$format, trim($data[$dateField]));
+                $errors = \DateTime::getLastErrors();
+                if ($parsed && ! ($errors && ($errors['warning_count'] || $errors['error_count']))) {
+                    $data[$dateField] = $parsed->format('Y-m-d');
+                    break;
+                }
             }
             if ($data[$dateField] !== date('Y-m-d', strtotime($data[$dateField]))) {
                 try { $data[$dateField] = Carbon::parse(trim($data[$dateField]))->format('Y-m-d'); } catch (\Throwable) { }
@@ -241,6 +276,7 @@ class ChildDocumentController extends Controller
         return view('children.document-review', [
             'token' => $token,
             'extracted' => $import['fields'],
+            'notOnForm' => $import['not_on_form'] ?? [],
             'documentName' => $import['name'],
             'isPdf' => str_contains($import['mime'], 'pdf'),
             // Every page of the form, each with its own address, for the panel.

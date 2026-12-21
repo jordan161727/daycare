@@ -46,7 +46,7 @@ class StaffTemporaryPasswordTest extends TestCase
         Mail::fake();
         $this->app->instance(Mailer::class, new class implements Mailer
         {
-            public function sendEmail(string $to, ?string $toName, string $subject, string $html, string $text, string $category, array $inline = []): void
+            public function sendEmail(string $to, ?string $toName, string $subject, string $html, string $text, string $category, array $inline = [], array $cc = []): void
             {
                 throw new \LogicException('Nothing should be emailed.');
             }
@@ -56,7 +56,7 @@ class StaffTemporaryPasswordTest extends TestCase
         $this->actingAs($this->director)
             ->post(route('staff.password', $this->teacher), ['password' => 'new-pass-123', 'password_confirmation' => 'new-pass-123'])
             ->assertRedirect(route('staff.show', [$this->teacher, 'tab' => 'details']))
-            ->assertSessionHas('success', 'Bea’s password has been set. Give it to them in person.');
+            ->assertSessionHas('success', 'Bea Santos’s password has been set. Give it to them in person.');
 
         $teacher = $this->teacher->fresh();
         $this->assertTrue(Hash::check('new-pass-123', $teacher->password));

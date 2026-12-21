@@ -232,6 +232,12 @@ class AttendanceController extends Controller
             foreach (\App\Models\DssDayMark::whereBetween('marked_on', [$weekDates->first()->toDateString(), $weekDates->last()->toDateString()])->get() as $mark) {
                 $markMap[$mark->child_id][$mark->marked_on->toDateString()] = $mark->mark;
             }
+            // An absence a parent reported in the app shows as Absent too (QA
+            // M-04, Dec 2026). It is read, never written as a DSS mark: those
+            // stay the director's, and a mark of theirs wins.
+            foreach (\App\Models\ParentAbsenceReport::whereBetween('absent_on', [$weekDates->first()->toDateString(), $weekDates->last()->toDateString()])->get() as $report) {
+                $markMap[$report->child_id][$report->absent_on->toDateString()] ??= \App\Models\DssDayMark::ABSENT;
+            }
 
             foreach (ScheduleSlot::where('week_start', $weekStartDate)->get() as $slot) {
                 $date = $slot->slot_date->toDateString();
@@ -346,6 +352,15 @@ class AttendanceController extends Controller
                     }),
                 $dayIsOver,
             );
+
+            // Here now (ChildPresence, QA Dec 2026): today only, a session
+            // signed in and not signed out. "Arrived" above counts the ones
+            // who have been and gone as well.
+            $dayCounts['here'] = $selectedDate === $centreNow->toDateString()
+                ? $children->filter(fn (Child $child) => $defaultRoom === '' || $child->classroom === $defaultRoom)
+                    ->filter(fn (Child $child) => \App\Services\ChildPresence::hereFromSessions($attendanceMap[$child->id][$selectedDate] ?? [], $outMap[$child->id][$selectedDate] ?? []))
+                    ->count()
+                : null;
 
             // A room with more enrolled or expected than places wears a ⚠ on
             // its chip — warned, never blocked (QA, 16 Nov 2026).

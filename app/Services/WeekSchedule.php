@@ -88,6 +88,7 @@ class WeekSchedule
             }
 
             $this->pruneUnenrolled($weekStart);
+            $this->alignToRegisteredDays($weekStart, $childIds);
 
             return $existing;
         }
@@ -115,6 +116,75 @@ class WeekSchedule
 
             return $week;
         });
+    }
+
+    /**
+     * Bring a week's booked days in line with each child's registered days
+     * (QA retest, 15 Dec 2026: Ava Cruz, registered Mon, Wed, Fri, was
+     * "expected" every day of a week opened before her days were read).
+     *
+     * A week built since then already follows the record; this puts right the
+     * weeks built before, and keeps a week in line when a record changes.
+     * Run each time a week is opened, and by the screens that only read it
+     * (the Dashboard, the floor plan), so every screen asks the same boxes.
+     *
+     * Left as they are: a day changed by hand on the register (that day's
+     * answer wins), a session the child actually attended, a closed day, a
+     * child with no registered days, and a week already over.
+     *
+     * Cheap once in line: one read of the week, and a write only for what moved.
+     *
+     * @param  array<int>|null  $childIds  only these children; null for all
+     * @return int how many boxes moved
+     */
+    public function alignToRegisteredDays(string $weekStart, ?array $childIds = null): int
+    {
+        if ($this->isFrozen($weekStart) || ! \Illuminate\Support\Facades\Schema::hasColumn('schedule_slots', 'overridden')) {
+            return 0;
+        }
+
+        $slots = ScheduleSlot::where('week_start', $weekStart)
+            ->where('overridden', false)
+            ->when($childIds !== null, fn ($q) => $q->whereIn('child_id', $childIds))
+            ->with('child')
+            ->get()
+            ->filter(fn (ScheduleSlot $slot) => $slot->child && $slot->child->scheduleDays() !== null);
+
+        if ($slots->isEmpty()) {
+            return 0;
+        }
+
+        $closed = ClosureDay::inWeek($weekStart);
+        $attended = Attendance::whereIn('child_id', $slots->pluck('child_id')->unique())
+            ->whereBetween('attendance_date', [$weekStart, Carbon::parse($weekStart)->addDays(6)->toDateString()])
+            ->get()
+            ->map(fn (Attendance $row) => $row->child_id.'|'.$row->attendance_date->toDateString().'|'.$row->session)
+            ->flip();
+
+        $tick = [];
+        $untick = [];
+        foreach ($slots as $slot) {
+            $date = $slot->slot_date->toDateString();
+
+            if ($attended->has($slot->child_id.'|'.$date.'|'.$slot->session)) {
+                continue;
+            }
+
+            $should = ! in_array($date, $closed, true) && $slot->child->attendsOn($date);
+
+            if ((bool) $slot->is_scheduled !== $should) {
+                $should ? $tick[] = $slot->id : $untick[] = $slot->id;
+            }
+        }
+
+        if ($tick) {
+            ScheduleSlot::whereIn('id', $tick)->update(['is_scheduled' => true]);
+        }
+        if ($untick) {
+            ScheduleSlot::whereIn('id', $untick)->update(['is_scheduled' => false]);
+        }
+
+        return count($tick) + count($untick);
     }
 
     /** Whether a given set of children has any box at all in a week. */
@@ -371,15 +441,19 @@ class WeekSchedule
             ->flip();
 
         $moved = 0;
+        $closed = [];
 
         foreach ($slots as $slot) {
             $date = $slot->slot_date->toDateString();
 
-            if ($attended->has($date.'|'.$slot->session)) {
+            // A day changed by hand on the register is that day's answer.
+            if ($attended->has($date.'|'.$slot->session) || $slot->overridden) {
                 continue;
             }
 
-            $should = $child->attendsOn($date);
+            $week = $slot->week_start->toDateString();
+            $closed[$week] ??= ClosureDay::inWeek($week);
+            $should = ! in_array($date, $closed[$week], true) && $child->attendsOn($date);
 
             if ((bool) $slot->is_scheduled === $should) {
                 continue;
@@ -483,10 +557,19 @@ class WeekSchedule
         // A holiday here must not inherit a normal week's ticks. Closure is a
         // fact about this date, so it wins over whatever the pattern says.
         $closed = ClosureDay::inWeek($weekStart);
+        // Days changed by hand on this week's register: they win, for that day.
+        $overrides = $this->overridesOf($weekStart);
         $now = now();
         $rows = [];
 
         foreach ($children as $child) {
+            // The days on the record (QA, Dec 2026). A child whose record says
+            // which days they come is booked for those days in every new week,
+            // not for whatever last week happened to hold: copying the last
+            // week forward meant one week of every-day ticks, or one drop-in,
+            // outvoted a record saying Mon/Wed/Fri for good.
+            $registered = $child->scheduleDays() !== null;
+
             foreach (ScheduleWeek::datesOf($weekStart) as $offset => $date) {
                 $slotDate = $date->toDateString();
 
@@ -519,10 +602,11 @@ class WeekSchedule
                         // A child nobody has answered the question for still
                         // starts unticked — scheduleDays() is null then, and a
                         // day nobody has asked for is never silently scheduled.
-                        'is_scheduled' => ! in_array($slotDate, $closed, true)
-                            && (($pattern[$child->id][$offset][$session] ?? false)
+                        'is_scheduled' => ! in_array($slotDate, $closed, true) && ($registered
+                            ? ($overrides[$child->id.'|'.$slotDate.'|'.$session] ?? $child->attendsOn($date))
+                            : (($pattern[$child->id][$offset][$session] ?? false)
                                 || ($existing[$child->id][$offset][$session] ?? false)
-                                || (! isset($pattern[$child->id]) && $child->attendsOn($date))),
+                                || (! isset($pattern[$child->id]) && $child->attendsOn($date)))),
                         'created_at' => $now,
                         'updated_at' => $now,
                     ];
@@ -649,7 +733,9 @@ class WeekSchedule
         $pattern = $source ? $this->patternOf($source, attendedCountsAsScheduled: true) : [];
 
         foreach ($children as $child) {
-            $out[$child->id] = isset($pattern[$child->id])
+            // As fill() would: the record's days first, the week before only
+            // for a child whose record does not say.
+            $out[$child->id] = $child->scheduleDays() === null && isset($pattern[$child->id])
                 ? in_array(true, $pattern[$child->id][$offset] ?? [], true)
                 : $child->attendsOn($date);
         }
@@ -702,6 +788,22 @@ class WeekSchedule
         if ($stale->isNotEmpty()) {
             ScheduleSlot::whereIn('id', $stale->pluck('id'))->delete();
         }
+    }
+
+    /**
+     * The days changed by hand on one week's register.
+     *
+     * @return array<string, bool> "child_id|Y-m-d|session" => ticked
+     */
+    private function overridesOf(string $weekStart): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('schedule_slots', 'overridden')) {
+            return [];
+        }
+
+        return ScheduleSlot::where('week_start', $weekStart)->where('overridden', true)->get()
+            ->mapWithKeys(fn (ScheduleSlot $slot) => [$slot->child_id.'|'.$slot->slot_date->toDateString().'|'.$slot->session => (bool) $slot->is_scheduled])
+            ->all();
     }
 
     /** [child_id][weekday offset][session] => bool */

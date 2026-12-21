@@ -57,7 +57,8 @@ class ChildDocumentImportTest extends TestCase
         $response->assertSee('From form');
 
         // Dates are normalised to the date input's format.
-        $response->assertSee('value="2021-10-12"', false);
+        // Month first, as the centre writes a date (QA C-06, Dec 2026).
+        $response->assertSee('value="2021-12-10"', false);
 
         // The document is embedded next to the form.
         $response->assertSee(route('children.document-import.file', $token), false);
@@ -358,7 +359,7 @@ class ChildDocumentImportTest extends TestCase
      * children with the same name and different birth dates are not a
      * duplicate, and editing a record is never a duplicate of itself.
      */
-    public function test_a_child_already_on_file_is_not_saved_again_from_an_import_unless_asked(): void
+    public function test_a_child_whose_name_is_on_file_is_never_saved_again_from_an_import(): void
     {
         $existing = \App\Models\Child::create(['lan' => '1050', 'first_name' => 'Ada', 'last_name' => 'Lovelace', 'status' => 'Active', 'classroom' => 'Infant', 'dob' => '2024-03-02']);
         $token = $this->importDocument(['first_name' => 'Ada', 'last_name' => 'Lovelace', 'birth_date' => '2024-03-02']);
@@ -368,19 +369,16 @@ class ChildDocumentImportTest extends TestCase
         $this->actingAs($this->admin)->post(route('children.store'), $form)->assertSessionHasErrors('duplicate');
         $message = session('errors')->first('duplicate');
         // Worded as the tester asked (Nov 2026): what matched, then the record.
-        $this->assertStringStartsWith('A child with this name and birthday already exists: LAN 1050 · Ada Lovelace · ', $message);
-        $this->assertStringContainsString('born Mar 2, 2024. Open that record, or press "Continue anyway" if this is a different child.', $message);
+        $this->assertStringStartsWith('A child with this name already exists: LAN 1050 · Ada Lovelace · ', $message);
+        $this->assertStringContainsString('born Mar 2, 2024. Two children can’t share a name', $message);
         $this->assertSame(1, \App\Models\Child::count());
         $this->assertCount(1, Storage::disk('local')->files('child-imports'));
         $this->actingAs($this->admin)->get(route('children.document-import.review', $token))->assertOk();
 
-        // A different birth date is a different child.
-        $this->actingAs($this->admin)->post(route('children.store'), ['birth_date' => '2025-01-15'] + $form)->assertSessionDoesntHaveErrors('duplicate');
-        $this->assertSame(2, \App\Models\Child::count());
-
-        // So is "Save anyway".
-        $this->actingAs($this->admin)->post(route('children.store'), ['allow_duplicate' => '1', 'import_token' => null] + $form)->assertSessionDoesntHaveErrors('duplicate');
-        $this->assertSame(3, \App\Models\Child::count());
+        // Since 16 Dec 2026 the name alone decides: neither another birth date nor "Save anyway" gets past.
+        $this->actingAs($this->admin)->post(route('children.store'), ['birth_date' => '2025-01-15'] + $form)->assertSessionHasErrors('duplicate');
+        $this->actingAs($this->admin)->post(route('children.store'), ['allow_duplicate' => '1', 'import_token' => null] + $form)->assertSessionHasErrors('duplicate');
+        $this->assertSame(1, \App\Models\Child::count());
 
         // Editing the original is not a duplicate of itself.
         $this->actingAs($this->admin)->put(route('children.update', $existing), ['first_name' => 'Ada', 'last_name' => 'Lovelace', 'birth_date' => '2024-03-02', 'classroom' => 'Infant', 'status' => 'Active'])

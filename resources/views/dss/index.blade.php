@@ -63,7 +63,7 @@
     </section>
 
     {{-- ---- Export for KinderConnect ---- --}}
-    <section x-show="ex.open" x-cloak class="ch-card exportcard" data-export>
+    <section x-show="ex.open" x-cloak :data-live-sync-busy="ex.open ? '' : null" class="ch-card exportcard" data-export>
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
             <span style="font-size: 16px; font-weight: 700;">Export for KinderConnect</span>
             <span style="font-size: 13px;" class="muted">Days that have already happened only · <span x-text="ex.range"></span></span>
@@ -109,7 +109,9 @@
         <span class="sep"></span>
         <button type="button" class="btn s" :disabled="! sel" @click="copy()" title="Ctrl+C">Copy</button>
         <button type="button" class="btn s" :disabled="! sel || ! clip || busy" @click="paste()" title="Ctrl+V">Paste<span x-show="clip" x-text="clip ? ' (' + clip.length + '×' + clip[0].length + ')' : ''"></span></button>
-        <button type="button" class="btn s" :disabled="! sel || busy" @click="repeatDay()" title="Copy each child’s first selected day across the rest of the selection">Repeat day →</button>
+        {{-- Needs two days or more across: one cell has nothing to repeat into (QA, Dec 2026). --}}
+        <button type="button" class="btn s" :disabled="! spansDays() || busy" @click="repeatDay()" data-repeat-day
+                :title="spansDays() ? 'Copy each child’s first selected day across the rest of the selection' : 'Select a range of days first — drag or Shift+click across the days to fill'">Repeat day →</button>
         <span x-show="error" x-cloak style="font-size: 12.5px; color: #be123c;" x-text="error"></span>
         <button type="button" class="btn s" style="margin-left: auto;" :disabled="! hist.length || busy" @click="undo()" :title="hist.length ? 'Last: ' + hist[hist.length - 1].label + ' (Ctrl+Z)' : ''">↶ Undo</button>
     </section>
@@ -166,7 +168,7 @@
         <div style="padding: 10px 16px; border-top: 1px solid #f0f1f5; display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; align-items: center;" class="muted">
             <span>Click a cell · <span class="kbd">Shift</span>+click or <span class="kbd">Shift</span>+arrows to select a block · click a date or a child to select the column / row</span>
             <span><span class="kbd">Ctrl</span>+<span class="kbd">C</span> / <span class="kbd">Ctrl</span>+<span class="kbd">V</span> copy and paste · <span class="kbd">H</span> agreed hours · <span class="kbd">A</span> absent · <span class="kbd">Del</span> clear</span>
-            <span style="margin-left: auto;" role="status" aria-live="polite"><span x-show="loading" x-cloak>Loading… · </span>Showing <span x-text="d.rows.length"></span> <span x-text="sub ? 'subsidised children' : 'children'"></span> · every change is written to the register with your name</span>
+            <span style="margin-left: auto;" role="status" aria-live="polite"><span x-show="loading" x-cloak>Loading… · </span>Showing <span x-text="d.rows.length"></span> <span x-text="sub ? 'subsidised children' : 'children'"></span> <span data-count-note>on the roll this month (anyone who left during it included)</span> · every change is written to the register with your name</span>
         </div>
     </section>
 </div>
@@ -311,20 +313,39 @@ function dssPage(opts) { return {
         if (cell.st === 'abs' || cell.st === 'none') return {st: cell.st};
         return {st: 'clear'};
     },
+    /*
+     * QA round 5, B-30: Undo after Absent still showed "Abs". Two causes:
+     * a second Absent on a day already Absent went on the stack as a change
+     * (so the first Undo put Absent back), and Undo sent back what the cell
+     * showed rather than the day, losing trips out and back and their hours.
+     * Now a cell already in the state asked for is left out, and Undo sends
+     * the server's own snapshot of each day (DssAttendance::snapshot) back
+     * as it was. The month comes back with every reply, so the cell, the
+     * week and row totals and the warnings are redrawn from it.
+     */
+    unchanged(o) {
+        const row = this.d.rows.find(r => r.id === o.child_id);
+        const cell = row && row.cells[o.date];
+        return !! cell && (o.state.st === 'abs' || o.state.st === 'none') && cell.st === o.state.st;
+    },
     async send(ops, label) {
-        if (! ops.length || this.busy) return;
+        if (label !== null) ops = ops.filter(o => ! this.unchanged(o));
+        if (! ops.length || this.busy) return false;
         this.busy = true;
         this.error = '';
-        const before = ops.map(o => ({child_id: o.child_id, date: o.date, state: this.stateOf(this.d.rows.find(r => r.id === o.child_id).cells[o.date])}));
         try {
             const response = await window.postJson(this.urls.apply + '?' + this.params(), {ops});
             const data = await response.json().catch(() => ({}));
             if (! response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] || data.message || 'Could not save.');
+            const undo = data.undo || [];
+            delete data.undo;
             this.d = data;
-            if (label !== null) this.hist = [...this.hist, {ops: before, label}].slice(-20);
+            if (label !== null && undo.length) this.hist = [...this.hist, {ops: undo, label}].slice(-20);
             if (this.ex.open) this.preview();
+            return true;
         } catch (e) {
             this.error = e.message;
+            return false;
         } finally {
             this.busy = false;
         }
@@ -370,9 +391,11 @@ function dssPage(opts) { return {
         this.sel = {r0: b.r0, c0: b.c0, r1: b.r1, c1: b.c1};
         this.send(ops.filter(o => ! this.isFuture(o)), 'Paste');
     },
+    // More than one day column selected: something for Repeat day to fill.
+    spansDays() { const b = this.sel && this.box(); return !! b && b.c1 > b.c0; },
     repeatDay() {
         const b = this.box();
-        if (! b) return;
+        if (! b || b.c1 <= b.c0) { this.error = 'Select a range of days first — the first day is copied across the rest.'; return; }
         const ops = [];
         for (let r = b.r0; r <= b.r1; r++) {
             const row = this.d.rows[r];
@@ -387,11 +410,11 @@ function dssPage(opts) { return {
         }
         this.send(ops.filter(o => ! this.isFuture(o)), 'Repeat first day');
     },
-    undo() {
-        if (! this.hist.length) return;
+    async undo() {
+        if (! this.hist.length || this.busy) return;
         const h = this.hist[this.hist.length - 1];
-        this.hist = this.hist.slice(0, -1);
-        this.send(h.ops, null);
+        // Off the stack only once it has been put back: a failed Undo can be tried again.
+        if (await this.send(h.ops, null)) this.hist = this.hist.filter(x => x !== h);
     },
     onKey(e) {
         const k = e.key, mod = e.ctrlKey || e.metaKey;

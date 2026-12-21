@@ -105,7 +105,7 @@ class ChildRecordSectionsTest extends TestCase
         $this->assertSame('Subsidy authorization ends Nov 30', $child->fresh()->enrollment_note);
         $this->assertNotNull($child->fresh()->enrollment_note_at);
 
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->assertSee('Subsidy authorization ends Nov 30')->assertSee('On DSS page');
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->assertSee('Subsidy authorization ends Nov 30')->assertSee('Enrollment note · shows on the DSS page');
 
         $this->actingAs($this->admin)->put(route('children.enrollment-note', $child), ['enrollment_note' => ''])->assertRedirect();
         $this->assertNull($child->fresh()->enrollment_note);
@@ -155,20 +155,23 @@ class ChildRecordSectionsTest extends TestCase
         $teacher = User::factory()->create(['role' => 'teacher', 'classroom' => 'Toddler', 'must_change_password' => false]);
 
         $row = Attendance::create(['child_id' => $child->id, 'attendance_date' => '2026-10-20', 'signed_in_at' => '2026-10-20 12:06:00']);
-        \App\Models\AttendanceComment::create(['attendance_id' => $row->id, 'child_id' => $child->id, 'user_id' => $teacher->id, 'tag' => 'health', 'body' => 'Bit of a runny nose after lunch.', 'date' => '2026-10-20']);
+        \App\Models\AttendanceComment::create(['attendance_id' => $row->id, 'child_id' => $child->id, 'user_id' => $teacher->id, 'tag' => 'health', 'body' => 'Bit of a runny nose after lunch.', 'date' => '2026-10-20'])->forceFill(['created_at' => '2026-10-20 18:30:00'])->saveQuietly();
 
         $this->actingAs($this->admin)->post(route('children.notes.store', $child), ['body' => 'Mom asked us to watch for a rash.', 'kind' => 'office'])->assertRedirect();
 
         $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()
             ->assertSeeInOrder(['Mom asked us to watch for a rash.', 'Bit of a runny nose after lunch.'])
-            ->assertSee('teacher, at check-in')
-            ->assertSee('Health <span style="opacity: .7;">1</span>', false);
+            // Who wrote it, in which role, and when — as the profile draft has it.
+            ->assertSee($teacher->name.' · Teacher · Health · Oct 20,', false)
+            ->assertSee('data-note-filter="Health">Health 1</button>', false);
     }
 
     public function test_a_document_is_uploaded_served_and_clears_the_consent_gap(): void
     {
         Storage::fake('local');
         $child = $this->child();
+        // The family said Yes to Photos (QA, Dec 2026: the form alone is not consent).
+        $child->forceFill(['permissions' => ['photos' => ['answer' => 'yes']]])->save();
 
         $this->actingAs($this->admin)->post(route('children.documents.store', $child), [
             'kind' => 'photo_consent', 'file' => UploadedFile::fake()->create('consent.pdf', 40, 'application/pdf'),
@@ -185,7 +188,7 @@ class ChildRecordSectionsTest extends TestCase
         $this->actingAs($this->admin)->post(route('children.documents.store', $child), ['kind' => 'medical_statement', 'signed_on' => '2026-01-12'])->assertRedirect();
         $this->assertSame('2027-01-12', $child->documents()->where('kind', 'medical_statement')->first()->expires_on->toDateString());
 
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->assertSee('Renews Jan 12');
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->assertSee('Expires Jan 12, 2027');
     }
 
     public function test_the_family_list_carries_pays_and_texts_and_the_call_order(): void
@@ -212,8 +215,8 @@ class ChildRecordSectionsTest extends TestCase
         $this->assertStringContainsString('data-people-table', $html);
         $this->assertStringContainsString('Pays', $html);
         $this->assertStringContainsString('Texts', $html);
-        // The Cleared to collect tile names her, in a green chip.
-        $this->assertMatchesRegularExpression('/data-pickup-summary>\s*<span class="fam-caps">Cleared to collect<\/span>.*?fam-chip-ok"><span class="fam-dot" aria-hidden="true"><\/span>Kate Foster</s', $html);
+        // The Cleared to collect line names her.
+        $this->assertMatchesRegularExpression('/data-pickup-summary>\s*<span>Cleared to collect:\s*<b>[^<]*Kate Foster/s', $html);
 
         // The JSON endpoints the Add person panel uses carry the ticks too.
         $this->actingAs($this->admin)->postJson(route('people.link', $dan), ['child_id' => $child->id, 'gets_texts' => true, 'is_emergency' => true])
@@ -231,10 +234,10 @@ class ChildRecordSectionsTest extends TestCase
         $html = $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->getContent();
 
         $this->assertStringContainsString('Attendance · October', $html);
-        $this->assertStringContainsString('<b style="color: #15803d;">2</b> days in', $html);
+        $this->assertStringContainsString('<b>2</b><span>days in</span>', $html);
         // Booked weekdays before today with no sign-in: Oct 1–16 (12) and Oct 21 (1).
-        $this->assertStringContainsString('<b style="color: #be123c;">13</b> absent', $html);
-        $this->assertStringContainsString('class="cd c-today"', $html);
+        $this->assertStringContainsString('<b>13</b><span>absent</span>', $html);
+        $this->assertStringContainsString('class="cr-cd today"', $html);
     }
 
     public function test_the_attendance_card_reads_the_marks_the_register_sets(): void
@@ -256,7 +259,7 @@ class ChildRecordSectionsTest extends TestCase
         $html = $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()->getContent();
 
         // Oct 16 (marked) and Oct 21 (booked, empty): two.
-        $this->assertStringContainsString('<b style="color: #be123c;">2</b> absent', $html);
+        $this->assertStringContainsString('<b>2</b><span>absent</span>', $html);
     }
 
     public function test_the_cards_are_behind_the_same_door_as_the_record(): void

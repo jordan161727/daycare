@@ -74,6 +74,8 @@ class ChildrenExportTest extends TestCase
 
     public function test_the_columns_are_the_ones_on_screen(): void
     {
+        // A fixed day: born 2022-12-15, Maeve turns 4 and moves to UPK-4 on the real calendar.
+        $this->travelTo('2026-09-19');
         $child = $this->makeChild([
             'first_name' => 'Maeve',
             'last_name' => 'Adkins',
@@ -98,6 +100,9 @@ class ChildrenExportTest extends TestCase
             'Import status',
             // Phase 2, at the end so nothing above moves.
             'Withdrawal reason', 'Withdrawal note', 'Could return', 'Enrollment note', 'Health', 'Custody note',
+            // December 2026: the packet's permissions.
+            'Permissions', 'About the child',
+            'Billing account', 'Who pays', 'Parent share', 'Weekly tuition', 'Security deposit', 'Credit days',
         ], $sheet->headings());
 
         $row = $sheet->map($child);
@@ -160,6 +165,9 @@ class ChildrenExportTest extends TestCase
             'other_notes' => 'Notes',
             'classroom_override' => 'Room set by hand',
             'expected_hours_per_week' => 'Expected hours/week',
+            'about' => 'About the child',
+            'billing_account_id' => 'Billing account',
+            'pay_type' => 'Who pays',
         ];
 
         $normalise = fn (string $value) => strtolower(preg_replace('/[^a-z0-9]/i', '', $value));

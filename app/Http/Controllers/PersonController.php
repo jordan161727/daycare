@@ -78,20 +78,73 @@ class PersonController extends Controller
     {
         $child = $this->childFor($request, required: true);
 
-        $data = $request->validate($this->personRules() + $this->linkRules());
+        $data = $request->validate($this->personRules() + $this->linkRules() + ['create_anyway' => ['nullable', 'boolean']]);
         $data['cell'] = Person::e164($data['cell']);
 
-        ['person' => $person, 'existed' => $existed] = $this->directory->create($data);
+        /*
+         * "Create a new person" creates a new person (QA, 15 Dec 2026).
+         *
+         * It used to link whoever already had the number typed, silently,
+         * with the Pick-up and Emergency ticks meant for the new person: "QA
+         * Parent" on (716) 555-0199 put Maria Hibbert on another family's
+         * child as cleared to collect. Now a match stops the save and says
+         * who it is; linking them is a separate, explicit press (people.link,
+         * which ticks nothing). A mobile already on file is never given to a
+         * second person — replies to texts are matched by number. A name
+         * already on file with a different mobile may be a different person:
+         * "Create anyway" (create_anyway) goes ahead.
+         */
+        $byCell = filled($data['cell']) ? $this->sameCell($data['cell']) : null;
+        $byName = $byCell ? null : $this->sameName($data['name'] ?? null);
+        $match = $byCell ?? (($data['create_anyway'] ?? false) ? null : $byName);
 
-        // Somebody who already existed is linked rather than refused — the
-        // press said "this person belongs to this child", and that is true
-        // whether or not the record had to be made.
+        if ($match) {
+            $already = $match->links()->where('child_id', $child->id)->exists();
+            $first = strtok(trim($match->name), ' ') ?: $match->name;
+
+            return response()->json([
+                'status' => 'match',
+                'reason' => $byCell ? 'cell' : 'name',
+                'message' => $byCell
+                    ? $match->name.' already uses this number'.($already ? ' and is already on this record.' : ' — link them instead?')
+                    : 'Someone called '.$match->name.' is already on file'.($already ? ' on this record.' : ' with a different number — the same person? Link them instead, or create a new person.'),
+                'match' => [
+                    'id' => $match->id,
+                    'name' => $match->name,
+                    'first' => $first,
+                    'cell' => Person::displayPhone($match->cell),
+                    'children' => $match->links()->with('child:id,first_name,last_name')->get()
+                        ->map(fn (ChildPerson $link) => trim(($link->child->first_name ?? '').' '.($link->child->last_name ?? '')))->filter()->values(),
+                    'already_linked' => $already,
+                ],
+                'can_create_anyway' => ! $byCell,
+            ], 409);
+        }
+
+        unset($data['create_anyway']);
+        $person = $this->directory->createNew($data);
         $link = $this->directory->link($child, $person, $data);
 
         return response()->json([
-            'status' => $existed ? 'linked_existing' : 'created',
+            'status' => 'created',
             'person' => $this->asRow($link->fresh('person'), $child),
         ]);
+    }
+
+    /** Somebody already on file with this mobile, compared digit for digit. */
+    private function sameCell(string $cell): ?Person
+    {
+        $digits = Person::digits($cell);
+
+        return $digits === '' ? null : Person::whereNotNull('cell')->get()->first(fn (Person $p) => Person::digits($p->cell) === $digits);
+    }
+
+    /** Somebody already on file under the same name, however it was spaced or cased. */
+    private function sameName(?string $name): ?Person
+    {
+        $wanted = Person::normalizeName($name);
+
+        return $wanted === '' ? null : Person::all()->first(fn (Person $p) => Person::normalizeName($p->name) === $wanted);
     }
 
     /** Change a person's own fields — for every child they are linked to. */

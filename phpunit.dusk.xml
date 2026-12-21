@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Browser tests (php artisan dusk). Everything here is a throwaway world:
+    its own SQLite file (storage/dusk/dusk.sqlite, set to an absolute path in
+    tests/DuskTestCase.php), its own server on :8124 started by the tests, and
+    every outbound channel on "log". There is deliberately no .env.dusk file,
+    so Dusk never swaps the real .env.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true">
+    <testsuites>
+        <testsuite name="Browser">
+            <directory>tests/Browser</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="local" force="true"/>
+        <env name="APP_DEBUG" value="true" force="true"/>
+        <env name="APP_URL" value="http://127.0.0.1:8124" force="true"/>
+        <env name="DB_CONNECTION" value="sqlite" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="CACHE_STORE" value="database" force="true"/>
+        <env name="SESSION_DRIVER" value="file" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="MAIL_MAILER" value="log" force="true"/>
+        <env name="MAIL_SENDER" value="smtp" force="true"/>
+        <env name="DAYCARE_SMS_DRIVER" value="log" force="true"/>
+        <env name="PARENT_APP_PUSH_DRIVER" value="log" force="true"/>
+        <env name="TWILIO_ACCOUNT_SID" value="" force="true"/>
+        <env name="TWILIO_API_KEY_SID" value="" force="true"/>
+        <env name="TWILIO_API_KEY_SECRET" value="" force="true"/>
+        <env name="TWILIO_AUTH_TOKEN" value="" force="true"/>
+        <env name="MAILTRAP_API_TOKEN" value="" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="LOG_CHANNEL" value="single" force="true"/>
+    </php>
+</phpunit>

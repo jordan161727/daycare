@@ -55,6 +55,11 @@ class DashboardSnapshot
         $now = ($now ?? now())->copy()->timezone($timezone);
         $today = $now->toDateString();
 
+        // Today's week in line with each child's registered days first, so
+        // Booked today and the staff counts read the register's own answer
+        // (QA, 15 Dec 2026). See WeekSchedule::alignToRegisteredDays.
+        app(\App\Services\WeekSchedule::class)->alignToRegisteredDays($now->copy()->startOfWeek(Carbon::MONDAY)->toDateString());
+
         // On the roll today, by the one definition (RoomCounts::isEnrolled).
         $roll = ($wholeBuilding ? Child::query() : Child::visibleTo($user))->where('status', 'Active')->get()
             ->filter(fn (Child $child) => RoomCounts::isEnrolled($child, $today))
@@ -77,6 +82,14 @@ class DashboardSnapshot
         // Expected card until nine.
         $marks = DssDayMark::whereDate('marked_on', $today)->whereIn('child_id', $roll->pluck('id'))
             ->pluck('mark', 'child_id');
+        // An absence a parent reported in the app counts as Absent too (QA
+        // M-04, Dec 2026), read alongside the register's marks; the
+        // director's own mark wins.
+        foreach (\App\Models\ParentAbsenceReport::whereDate('absent_on', $today)->whereIn('child_id', $roll->pluck('id'))->pluck('child_id') as $childId) {
+            if (! $marks->has($childId)) {
+                $marks->put($childId, DssDayMark::ABSENT);
+            }
+        }
 
         $states = [];
         $late = [];
@@ -166,25 +179,10 @@ class DashboardSnapshot
         return RoomCounts::bookedOn($roll, $today);
     }
 
+    /** The one rule for where a child is today: ChildPresence. */
     private function stateOf(Child $child, Collection $rows, bool $scheduled, bool $markedAbsent): string
     {
-        if ($rows->isEmpty() && $markedAbsent) {
-            return 'absent';
-        }
-
-        if ($rows->contains(fn (Attendance $row) => $row->signed_out_at === null)) {
-            return 'in';
-        }
-
-        if ($rows->isNotEmpty()) {
-            // Out, but with a session still to come: at school, back later.
-            $done = $rows->pluck('session')->map(fn ($s) => $s ?? 'FULL')->all();
-            $later = array_diff($child->sessions(), $done);
-
-            return ($scheduled && $later !== []) ? 'returning' : 'out';
-        }
-
-        return $scheduled ? 'expected' : 'none';
+        return ChildPresence::stateOf($child, $rows, $scheduled, $markedAbsent);
     }
 
     /**
@@ -285,6 +283,8 @@ class DashboardSnapshot
                 'staff' => $here,
                 'needed' => $needed,
                 'ratio' => $ratio,
+                // Looser than New York's for these ages, until OCFS confirms (QA B-09).
+                'ratioWarning' => $this->centre->ratioWarning($room),
                 'status' => $status[0],
                 'tone' => $status[1],
                 'note' => implode(' · ', $notes),

@@ -320,17 +320,17 @@ class StaffAttendanceRulesTest extends TestCase
 
         $html = $this->actingAs($this->director)->get(route('staff.show', [$this->lana, 'tab' => 'off']))->assertOk()->getContent();
 
-        $this->assertStringContainsString('Lana’s only available 3:00–6:00 PM. Transition needs cover 9:00 AM–3:00 PM.', $html);
+        $this->assertStringContainsString('Lana’s only available 3:00–6:00 PM. Transition needs cover 9:00 AM–3:00 PM (schedule entered by hand).', $html);
     }
 
     public function test_the_conflict_text_follows_the_shift_not_a_fixed_sentence(): void
     {
         $entry = new StaffTimeOff(['kind' => 'leave', 'to_minute' => 11 * 60, 'date' => '2026-11-10']);
 
-        $impact = $entry->impactOn(['start' => 8 * 60, 'end' => 16 * 60, 'room' => 'Infant'], 'Evana');
+        $impact = $entry->impactOn(['start' => 8 * 60, 'end' => 16 * 60, 'room' => 'Infant', 'schedule' => 'published schedule'], 'Evana');
 
         $this->assertSame('Conflict', $impact['tag']);
-        $this->assertSame('Evana’s only available 8:00–11:00 AM. Infant needs cover 11:00 AM–4:00 PM.', $impact['text']);
+        $this->assertSame('Evana’s only available 8:00–11:00 AM. Infant needs cover 11:00 AM–4:00 PM (published schedule).', $impact['text']);
     }
 
     /* ---- 9. pay ---- */

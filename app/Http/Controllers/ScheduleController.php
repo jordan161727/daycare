@@ -60,7 +60,8 @@ class ScheduleController extends Controller
             $updated += ScheduleSlot::where('child_id', $child->id)
                 ->where('slot_date', $slot['slot_date'])
                 ->where('session', $slot['session'])
-                ->update(['is_scheduled' => $data['is_scheduled']]);
+                // By hand: wins over the child's registered days for this day.
+                ->update(['is_scheduled' => $data['is_scheduled'], 'overridden' => true]);
         }
 
         return response()->json(['success' => true, 'updated' => $updated]);
@@ -141,6 +142,7 @@ class ScheduleController extends Controller
         // so the tick is left exactly as it was.
         if ($data['planned_time'] !== null) {
             $slot->is_scheduled = true;
+            $slot->overridden = true;
         }
 
         $slot->save();

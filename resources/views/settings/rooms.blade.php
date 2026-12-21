@@ -40,6 +40,17 @@
             </div>
         @endif
 
+        @if(($hoursGap ?? collect())->isNotEmpty())
+            {{-- Scheduled hours a week more than 2 h from the hours agreed (CentreSettings::childrenHoursGap, QA B-10).
+                 Listed so the record or the agreement gets put right; nothing is changed here. --}}
+            <div class="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100" role="alert" data-hours-gap-list>
+                <p class="font-semibold">Worth a look: {{ $hoursGap->count() }} {{ $hoursGap->count() === 1 ? 'child’s' : 'children’s' }} scheduled hours don’t match the hours agreed</p>
+                <ul class="mt-1 list-inside list-disc space-y-0.5">
+                    @foreach($hoursGap as $row)<li data-hours-gap-child="{{ $row['child']->lan }}"><a href="{{ route('children.show', $row['child']) }}" class="font-medium underline">LAN {{ $row['child']->lan }} · {{ $row['child']->displayName() }}</a> — {{ $row['text'] }}</li>@endforeach
+                </ul>
+            </div>
+        @endif
+
         @if($errors->any())
             <div class="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">{{ $errors->first() }}</div>
         @endif
@@ -51,7 +62,10 @@
             <section class="glass-card overflow-hidden rounded-2xl">
                 <header class="border-b border-slate-100 px-5 py-4 dark:border-white/10">
                     <h2 class="text-base font-semibold">Rooms</h2>
-                    <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">NY max group is the largest group New York allows for the age (18 NYCRR 418-1.8). A capacity above it means the room runs as two groups.</p>
+                    <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">NY max group is the largest group New York allows for the age (18 NYCRR 418-1.8). A capacity above it means the room runs as two groups. A ratio looser than New York's for the room's ages is marked ⚠.</p>
+                    {{-- QA B-09 (Dec 2026): the ratios stay as they are and the warnings stay on
+                         until OCFS confirms them; this says why they are there. --}}
+                    <p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300" data-ocfs-note>Ratios marked ⚠ are waiting for OCFS confirmation.</p>
                 </header>
                 <div class="overflow-x-auto">
                     <table class="w-full text-sm" data-rooms-table>
@@ -72,7 +86,7 @@
                                 <tr data-room-row="{{ $row['room'] }}">
                                     <td class="whitespace-nowrap px-2.5 py-2.5 font-semibold"><x-room-icon :room="$row['room']" size="text-sm" /> {{ $row['room'] }}<input type="hidden" name="rooms[{{ $i }}][room]" value="{{ $row['room'] }}"></td>
                                     <td class="whitespace-nowrap px-2.5 py-2.5 text-slate-600 dark:text-slate-300">{{ $row['ages'] }}@if($row['shares_with'] ?? null)<span class="block text-xs text-slate-400" data-shares-with="{{ $row['shares_with'] }}">Shares {{ $row['shares_with'] }}'s room</span>@endif</td>
-                                    <td class="px-2.5 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">1 : <input type="number" name="rooms[{{ $i }}][ratio]" value="{{ old("rooms.$i.ratio", $row['ratio']) }}" min="1" max="30" class="w-14 rounded-lg border border-slate-200 px-2 py-1 text-sm dark:border-white/10 dark:bg-night-800" aria-label="{{ $row['room'] }} ratio"></span></td>
+                                    <td class="px-2.5 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">1 : <input type="number" name="rooms[{{ $i }}][ratio]" value="{{ old("rooms.$i.ratio", $row['ratio']) }}" min="1" max="30" class="w-14 rounded-lg border border-slate-200 px-2 py-1 text-sm dark:border-white/10 dark:bg-night-800" aria-label="{{ $row['room'] }} ratio"></span>@if($row['ratio_warning'] ?? null)<span class="mt-1 block whitespace-nowrap text-xs font-semibold text-amber-700 dark:text-amber-300" data-ratio-warning="{{ $row['room'] }}">⚠ {{ $row['ratio_warning'] }}</span>@endif</td>
                                     <td class="px-2.5 py-2.5"><input type="number" name="rooms[{{ $i }}][capacity]" value="{{ old("rooms.$i.capacity", $row['capacity']) }}" min="0" max="60" class="w-16 rounded-lg border border-slate-200 px-2 py-1 text-sm dark:border-white/10 dark:bg-night-800 {{ $row['check']['tone'] === 'warn' && str_contains($row['check']['text'], 'group') ? 'border-amber-400' : '' }}" aria-label="{{ $row['room'] }} capacity"></td>
                                     <td class="px-2.5 py-2.5 tabular-nums text-slate-600 dark:text-slate-300">{{ $row['ny_max'] ?: '—' }}</td>
                                     <td class="px-2.5 py-2.5"><span class="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums"><input type="time" name="rooms[{{ $i }}][opens_at]" value="{{ old("rooms.$i.opens_at", $row['opens_at']) }}" class="rounded-lg border border-slate-200 px-2 py-1 text-sm dark:border-white/10 dark:bg-night-800" aria-label="{{ $row['room'] }} opens"> – <input type="time" name="rooms[{{ $i }}][closes_at]" value="{{ old("rooms.$i.closes_at", $row['closes_at']) }}" class="rounded-lg border border-slate-200 px-2 py-1 text-sm dark:border-white/10 dark:bg-night-800" aria-label="{{ $row['room'] }} closes"></span></td>

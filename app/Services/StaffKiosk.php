@@ -54,6 +54,12 @@ class StaffKiosk
     {
         $found = $this->look($card, $pin);
 
+        // The right card or PIN of somebody who may not clock in (Inactive,
+        // or not staff): refused, not a wrong guess (QA B-26, 16 Dec 2026).
+        if ($found['status'] === 'ok' && ! $found['user']->canClockIn()) {
+            $found = ['status' => 'inactive', 'user' => $found['user'], 'method' => $found['method']];
+        }
+
         // Written down whichever way it went. A card presented at a lobby
         // screen is somebody naming themselves, and the failures are the
         // reason the record is worth keeping — five wrong PINs against one
@@ -61,6 +67,22 @@ class StaffKiosk
         $this->record($found, filled($card) ? self::METHOD_CARD : self::METHOD_PIN);
 
         return $found;
+    }
+
+    /**
+     * A card or PIN keyed at a kiosk that had had too many wrong ones
+     * (KioskGuessLimit). Logged like any other attempt, but never looked up,
+     * so there is no user on the row and no account failure counted.
+     */
+    public function recordBlocked(?string $card): void
+    {
+        rescue(fn () => LoginEvent::create([
+            'user_id' => null,
+            'outcome' => LoginEvent::KIOSK_BLOCKED,
+            'method' => filled($card) ? self::METHOD_CARD : self::METHOD_PIN,
+            'ip_address' => request()->ip(),
+            'user_agent' => mb_substr((string) request()->userAgent(), 0, 500),
+        ]), null, false);
     }
 
     /**
@@ -80,7 +102,8 @@ class StaffKiosk
     {
         $found = $this->byPin($pin);
 
-        if ($found['status'] === 'ok' && ! $found['user']->isAdmin()) {
+        // Inactive (QA, 22 Dec 2026): not an administrator at the gear either.
+        if ($found['status'] === 'ok' && (! $found['user']->isAdmin() || $found['user']->isInactiveStaff())) {
             $found = ['status' => 'not_admin', 'user' => $found['user']];
         }
 
@@ -141,7 +164,7 @@ class StaffKiosk
     {
         rescue(fn () => LoginEvent::create([
             'user_id' => $found['user']->id ?? null,
-            'outcome' => $found['status'] === 'ok' ? LoginEvent::KIOSK : LoginEvent::KIOSK_FAILED,
+            'outcome' => match ($found['status']) { 'ok' => LoginEvent::KIOSK, 'inactive' => LoginEvent::KIOSK_INACTIVE, default => LoginEvent::KIOSK_FAILED },
             'method' => $method,
             'ip_address' => request()->ip(),
             'user_agent' => mb_substr((string) request()->userAgent(), 0, 500),
@@ -251,7 +274,7 @@ class StaffKiosk
             // RULE: a break ends back on the clock, and back in the room it was
             // taken from. "Going somewhere else?" is the picker, not a button.
             TimeClock::BREAK => [
-                ['action' => 'break_end', 'label' => 'End Break', 'tone' => 'go', 'hint' => 'Back to '.($back ?? 'the office'), 'picks_room' => false],
+                ['action' => 'break_end', 'label' => 'End Break', 'tone' => 'go', 'hint' => 'Back to '.($back ?? StaffPresence::areaLabel($status['last_area'] ?? null) ?? 'the office'), 'picks_room' => false],
             ],
             TimeClock::LUNCH => [
                 ['action' => 'lunch_end', 'label' => 'End Lunch', 'tone' => 'go', 'hint' => 'Back to '.($back ?? 'the office'), 'picks_room' => false],
@@ -284,7 +307,7 @@ class StaffKiosk
      *
      * @return array{status: string, action?: string, at?: string, user?: User}
      */
-    public function punch(User $user, string $action, string $method, ?StaffDevice $device, ?string $ip = null, ?string $room = null): array
+    public function punch(User $user, string $action, string $method, ?StaffDevice $device, ?string $ip = null, ?string $room = null, ?string $workspace = null, ?string $place = null): array
     {
         $status = $this->presence->status($user);
         $allowed = collect($this->actionsFor($user, $status))->pluck('action')->all();
@@ -293,6 +316,25 @@ class StaffKiosk
             // Not an error to apologise for: the screen was simply out of date.
             // The caller re-reads the state and draws it again.
             return ['status' => 'stale', 'user' => $user];
+        }
+
+        // Today's workspace, picked on the clock-in screen (Dec 2026): Kitchen
+        // or Chores, only one the account holds, only on a clock-in. It is
+        // work outside the rooms, so it clocks in like the office tile.
+        if ($workspace !== null) {
+            if ($action !== 'clock_in' || ! in_array($workspace, StaffRoles::kioskChoices($user), true)) {
+                return ['status' => 'stale', 'user' => $user];
+            }
+            $room = StaffPresence::OFFICE;
+        }
+
+        // Kitchen, Chores or Admin from the picker (Jordan, 22 Dec 2026): on a
+        // clock-in or the way back from a break; Admin for an administrator only.
+        if ($place !== null) {
+            if (! in_array($action, ['clock_in', 'break_end', 'lunch_end'], true) || ! in_array($place, $this->presence->areasFor($user), true)) {
+                return ['status' => 'stale', 'user' => $user];
+            }
+            $room = StaffPresence::OFFICE;
         }
 
         // The word the screen sent for the room: a room, 'office', or nothing.
@@ -309,13 +351,21 @@ class StaffKiosk
         $this->presence->logPunch($user, $this->feedLine($user, $action, $status), $device);
 
         $warning = null;
-        $place = null;
+        $checkin = null;
 
         switch ($action) {
             case 'clock_in':
                 if ($room !== null) {
-                    $place = $this->presence->checkIn($user, $to, StaffRoomCheckin::VIA_DOOR, $device);
-                    $this->presence->logRoom($user, $to, $user->name.' → '.($to ?? 'Office / no room'), $device);
+                    // Kitchen or Chores is where they are, for the floor plan (22 Dec 2026).
+                    $area = $workspace ?? $place;
+                    $checkin = $this->presence->checkIn($user, $to, StaffRoomCheckin::VIA_DOOR, $device, area: $area);
+                    $this->presence->logRoom($user, $to, $user->name.' → '.($area !== null ? StaffPresence::areaLabel($area) : ($to ?? 'Office / no room')), $device);
+                }
+                if ($workspace !== null) {
+                    StaffRoles::pickAtKiosk($user, $workspace);
+                } elseif ($place !== null && in_array($place, StaffRoles::kioskChoices($user), true)) {
+                    // Kitchen or Chores they hold: today's workspace too, as above.
+                    StaffRoles::pickAtKiosk($user, $place);
                 }
                 break;
 
@@ -332,11 +382,14 @@ class StaffKiosk
                 // Back where they were unless they said otherwise. A break taken
                 // from the office goes back to the office.
                 $to = $room === null ? $status['last_room'] : $to;
-                $place = $this->presence->checkIn($user, $to, $room === null ? StaffRoomCheckin::VIA_RETURN : StaffRoomCheckin::VIA_DOOR, $device);
-                $this->presence->logRoom($user, $to, $user->name.' → '.($to ? ($room === null ? 'back to '.$to : $to) : 'Office / no room'), $device);
+                // Back to the Kitchen / Chores / Admin they broke from, too.
+                $backArea = $place ?? ($room === null && $to === null ? ($status['last_area'] ?? null) : null);
+                $checkin = $this->presence->checkIn($user, $to, $room === null ? StaffRoomCheckin::VIA_RETURN : StaffRoomCheckin::VIA_DOOR, $device, area: $backArea);
+                $this->presence->logRoom($user, $to, $user->name.' → '.($to ? ($room === null ? 'back to '.$to : $to) : (StaffPresence::areaLabel($backArea) ?? 'Office / no room')), $device);
                 break;
 
             case 'clock_out':
+                StaffRoles::endKioskPick($user);
                 $left = $this->presence->leave($user, StaffRoomCheckin::ENDED_CLOCK_OUT, $device);
                 if ($left !== null && ! $left->isOffice()) {
                     $this->presence->logRoom($user, $left->classroom, $user->name.' left '.$left->classroom, $device);
@@ -353,9 +406,10 @@ class StaffKiosk
             'action' => $action,
             'at' => $punch->punched_at->format('g:i A'),
             'user' => $user,
-            'room' => $place?->classroom,
-            'placed' => $place !== null,
+            'room' => $checkin?->classroom,
+            'placed' => $checkin !== null,
             'warning' => $warning,
+            'workspace' => $workspace !== null ? StaffRoles::label($workspace) : null,
         ];
     }
 
@@ -463,7 +517,7 @@ class StaffKiosk
      * from a room it is a move; from the office it is a check-in. The break
      * button is Start Break at the door under another name.
      */
-    public function tabletPunch(User $user, string $action, ?string $room, string $method, StaffDevice $device, ?string $ip = null): array
+    public function tabletPunch(User $user, string $action, ?string $room, string $method, StaffDevice $device, ?string $ip = null, ?string $place = null): array
     {
         $status = $this->presence->status($user);
 
@@ -472,6 +526,11 @@ class StaffKiosk
         }
 
         $tablet = $device->classroom;
+
+        // Kitchen, Chores or Admin instead of a room (Jordan, 22 Dec 2026).
+        if ($action === self::TABLET_CHECK_IN && $place !== null) {
+            return $this->tabletToArea($user, $status, $place, $method, $device, $ip);
+        }
 
         if ($action === self::TABLET_CHECK_IN) {
             [$valid, $to] = $this->presence->resolveRoom($room ?? $tablet);
@@ -553,6 +612,61 @@ class StaffKiosk
     }
 
     /**
+     * A room tablet's Kitchen, Chores or Admin tile (Jordan, 22 Dec 2026).
+     * Like a room tap — ends a break, or moves them out of a room — but to a
+     * place with no ratio. Admin only for an administrator account, checked
+     * here as well as left off the screen. Kitchen and Chores also make it
+     * today's workspace when the account holds that role, as at the door.
+     */
+    private function tabletToArea(User $user, array $status, string $area, string $method, StaffDevice $device, ?string $ip): array
+    {
+        if (! in_array($area, $this->presence->areasFor($user), true)) {
+            return ['status' => 'stale', 'user' => $user];
+        }
+        if ($status['state'] === StaffPresence::NO_ROOM && ($status['area'] ?? null) === $area) {
+            return ['status' => 'already_here', 'user' => $user];
+        }
+
+        $tablet = $device->classroom;
+        $label = StaffPresence::areaLabel($area);
+        $lines = [];
+
+        if ($status['state'] === StaffPresence::ON_BREAK) {
+            $type = $this->clock->state($user, today()->toDateString()) === TimeClock::LUNCH ? TimePunch::LUNCH_END : TimePunch::BREAK_END;
+            $this->writePunch($user, $type, TimePunch::SOURCE_ROOM_TABLET, $method, $device, $ip);
+            $minutes = $status['since'] ? (int) $status['since']->diffInMinutes(now()) : 0;
+            $this->presence->logPunch($user, "{$user->name} ended break ({$minutes} min) · {$tablet} tablet", $device);
+            $lines[] = 'Break ended.';
+        } elseif ($status['room'] !== null) {
+            $this->presence->logRoom($user, $status['room'], "{$user->name} left {$status['room']}", $device);
+            $lines[] = "Checked out of {$status['room']}.";
+        }
+
+        $left = $this->presence->openCheckin($user);
+        $this->presence->checkIn($user, null, StaffRoomCheckin::VIA_TABLET, $device, area: $area);
+        $this->presence->logRoom($user, null, "{$user->name} → {$label} ({$tablet} tablet)", $device);
+        if (in_array($area, StaffRoles::kioskChoices($user), true)) {
+            StaffRoles::pickAtKiosk($user, $area);
+        }
+
+        $warning = $left !== null && ! $left->isOffice() ? $this->presence->shortWarning($left, $user, $device) : null;
+
+        $user->clearKioskFailures();
+        $device->touchSeen();
+
+        return [
+            'status' => 'ok',
+            'action' => self::TABLET_CHECK_IN,
+            'done' => [
+                'tone' => 'ok',
+                'title' => "You’re in {$label}",
+                'sub' => trim(implode(' ', $lines)." Checked into {$label} at ".now()->format('g:i A').'.'),
+                'warning' => $warning,
+            ],
+        ];
+    }
+
+    /**
      * The room tablet's screen for one person: where they are, the big
      * button for this room, the other rooms, and whether a break is on offer.
      */
@@ -565,16 +679,16 @@ class StaffKiosk
         $summary = $tablet ? $this->presence->roomSummary($tablet) : null;
 
         $now = match ($status['state']) {
-            StaffPresence::ON_BREAK => 'On break since '.($status['since']?->format('g:i A') ?? '—').' · was in '.($status['last_room'] ?? 'the office'),
+            StaffPresence::ON_BREAK => 'On break since '.($status['since']?->format('g:i A') ?? '—').' · was in '.($status['last_room'] ?? StaffPresence::areaLabel($status['last_area'] ?? null) ?? 'the office'),
             StaffPresence::IN_ROOM => 'Now: '.$status['room'].' since '.($status['since']?->format('g:i A') ?? '—'),
-            StaffPresence::NO_ROOM => 'Now: office / no room'.($status['since'] ? ' since '.$status['since']->format('g:i A') : ''),
+            StaffPresence::NO_ROOM => 'Now: '.(StaffPresence::areaLabel($status['area'] ?? null) ?? 'office / no room').($status['since'] ? ' since '.$status['since']->format('g:i A') : ''),
             default => 'Not on the clock.',
         };
 
         $hereSub = match (true) {
             $status['state'] === StaffPresence::ON_BREAK => 'Ends your break',
             $status['room'] !== null => 'Checks you out of '.$status['room'],
-            default => 'From the office',
+            default => 'From '.(StaffPresence::areaLabel($status['area'] ?? null) ?? 'the office'),
         };
 
         return [
@@ -591,7 +705,33 @@ class StaffKiosk
                 'is_here' => $status['state'] === StaffPresence::IN_ROOM && $status['room'] === $tile['room'],
             ], $tiles),
             'can_break' => $status['state'] !== StaffPresence::ON_BREAK && SettingController::tracksTime(),
+            // Kitchen, Chores, and Admin for an administrator (22 Dec 2026).
+            'places' => $this->placeTiles($user, $status),
         ];
+    }
+
+    /**
+     * Kitchen, Chores and Admin: the tiles under the rooms at the door and on
+     * a room tablet (Jordan, 22 Dec 2026). Admin is shown to everybody but
+     * only an administrator account can pick it; for anyone else it is greyed
+     * out, and refused if pressed anyway.
+     */
+    private function placeTiles(User $user, array $status): array
+    {
+        $mine = $this->presence->areasFor($user);
+
+        return array_map(function (string $area) use ($status, $mine) {
+            $count = $this->presence->staffInArea($area)->count();
+            $allowed = in_array($area, $mine, true);
+
+            return [
+                'area' => $area,
+                'label' => StaffPresence::areaLabel($area),
+                'allowed' => $allowed,
+                'sub' => ! $allowed ? 'Administrators only' : ($count === 0 ? 'Nobody here right now' : $count.' staff here · not in ratios'),
+                'is_here' => $status['state'] === StaffPresence::NO_ROOM && ($status['area'] ?? null) === $area,
+            ];
+        }, array_keys(StaffRoomCheckin::AREAS));
     }
 
     /** What the confirmation says, in the words of the button just pressed. */
@@ -653,6 +793,14 @@ class StaffKiosk
             // The room picker's tiles, scheduled room first. Sent with the
             // card so picking a room is one round trip, not two.
             'rooms' => $this->presence->tilesFor($user),
+            'places' => $this->placeTiles($user, $status),
+            // Kitchen or Chores for today, when the account holds them
+            // (Dec 2026). Picked here, signing in that day goes straight there.
+            'workspaces' => array_map(fn (string $role) => [
+                'role' => $role,
+                'label' => StaffRoles::label($role),
+                'sub' => $role === 'kitchen' ? 'Meals, fridge and allergies — not counted in ratios' : 'Today’s jobs list — not counted in ratios',
+            ], StaffRoles::kioskChoices($user)),
             // What the office has planned for them today (Phase 5): the shift
             // they were given and any change the Staff page holds for the
             // date, so the note reaches the person at the clock, not only

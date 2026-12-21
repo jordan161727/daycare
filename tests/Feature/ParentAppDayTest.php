@@ -65,7 +65,8 @@ class ParentAppDayTest extends TestCase
         $this->director = User::factory()->create(['role' => 'admin', 'name' => 'Ray Kader']);
         $this->mia = Child::create(['lan' => '10001', 'status' => 'Active', 'first_name' => 'Mia', 'last_name' => 'Testwell', 'classroom' => 'Toddler']);
         $this->ava = Child::create(['lan' => '10002', 'status' => 'Active', 'first_name' => 'Ava', 'last_name' => 'Othersen', 'classroom' => 'Toddler']);
-        $this->kate = $this->parentOf($this->mia, 'Kate Testwell', '585-555-0134', ['can_pickup' => true, 'relationship' => 'Mother']);
+        // Kate is Mia's App parent: one parent a child uses the app (24 Nov 2026).
+        $this->kate = $this->parentOf($this->mia, 'Kate Testwell', '585-555-0134', ['can_pickup' => true, 'relationship' => 'Mother', 'is_app_parent' => true]);
         $this->dan = $this->parentOf($this->mia, 'Dan Testwell', '585-555-0135', ['can_pickup' => true, 'relationship' => 'Father']);
         $this->parentOf($this->ava, 'Olivia Othersen', '585-555-0177', ['can_pickup' => true]);
     }
@@ -170,6 +171,29 @@ class ParentAppDayTest extends TestCase
             ->assertJsonPath('events.0.date', '2026-11-26')
             ->assertJsonPath('events.0.kind', 'closed')
             ->assertJsonPath('events.0.title', 'Thanksgiving');
+    }
+
+    public function test_the_calendar_adds_events_for_the_centre_and_the_childs_room_only(): void
+    {
+        ClosureDay::create(['closed_on' => '2026-11-26', 'reason' => 'Thanksgiving']);
+        \App\Models\CalendarEvent::create(['kind' => 'event', 'title' => 'Picture day', 'starts_on' => '2026-11-18', 'start_time' => '09:00', 'end_time' => '11:00', 'detail' => 'Best smiles!']);
+        \App\Models\CalendarEvent::create(['kind' => 'early_close', 'title' => 'Early close', 'starts_on' => '2026-11-25', 'end_time' => '15:00']);
+        \App\Models\CalendarEvent::create(['kind' => 'event', 'title' => 'Toddler pumpkin patch', 'starts_on' => '2026-11-10', 'rooms' => ['Toddler']]);
+        \App\Models\CalendarEvent::create(['kind' => 'event', 'title' => 'PreK field trip', 'starts_on' => '2026-11-12', 'rooms' => ['PreK']]);
+        // A winter break that started in October still shows in November.
+        \App\Models\CalendarEvent::create(['kind' => 'event', 'title' => 'Food drive', 'starts_on' => '2026-10-26', 'ends_on' => '2026-11-06']);
+
+        $events = $this->withToken($this->signIn())->getJson('/api/parent/events?month=2026-11')->assertOk()->json('events');
+
+        // Mia is in Toddler: the PreK trip is not hers. Sorted by date.
+        $this->assertSame(['Food drive', 'Toddler pumpkin patch', 'Picture day', 'Early close', 'Thanksgiving'], array_column($events, 'title'));
+        $this->assertSame(['event', 'event', 'event', 'early_close', 'closed'], array_column($events, 'kind'));
+        $picture = $events[2];
+        $this->assertEquals(['date' => '2026-11-18', 'end_date' => null, 'start_time' => '09:00', 'end_time' => '11:00', 'detail' => 'Best smiles!', 'rooms' => null],
+            array_intersect_key($picture, array_flip(['date', 'end_date', 'start_time', 'end_time', 'detail', 'rooms'])));
+        $this->assertSame('2026-11-06', $events[0]['end_date']);
+        $this->assertSame('15:00', $events[3]['end_time']);
+        $this->assertSame(['Toddler'], $events[1]['rooms']);
     }
 
     /* ---- absences ---- */

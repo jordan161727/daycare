@@ -20,23 +20,34 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Every page is read fresh: no browser, back/forward or host cache
         // may hand back a roster as it was before the last correction.
-        $middleware->web(append: [\App\Http\Middleware\FreshPages::class]);
+        // A Kitchen or Chores login reaches its own pages and nothing else
+        // that needs a sign-in. See LimitLoginType for the allow-list.
+        // BumpLiveSync: every save tells the open screens to catch up
+        // (App\Services\LiveSync).
+        // EndSessionsAfterPasswordChange: a new password signs out every other
+        // session, whatever the session driver.
+        $middleware->web(append: [\App\Http\Middleware\EndSessionsAfterPasswordChange::class, \App\Http\Middleware\SignOutInactiveStaff::class, \App\Http\Middleware\FreshPages::class, \App\Http\Middleware\RequireWorkspace::class, \App\Http\Middleware\BumpLiveSync::class, \App\Http\Middleware\KeepFlashThroughBackgroundRequests::class]);
         // The parent app's API too: the live host's LiteSpeed cache must
-        // never hand one parent's conversations to the next.
-        $middleware->api(append: [\App\Http\Middleware\FreshPages::class]);
+        // never hand one parent's conversations to the next — and an
+        // absence or pick-up a parent reports moves the staff screens on.
+        $middleware->api(append: [\App\Http\Middleware\FreshPages::class, \App\Http\Middleware\BumpLiveSync::class]);
 
         // A parent's reply arrives from the SMS provider, which holds no
         // session and no token. The route checks the provider's own
         // signature instead — see MessageController::inbound().
-        $middleware->validateCsrfTokens(except: ['sms/inbound']);
+        $middleware->validateCsrfTokens(except: ['sms/inbound', 'sms/status']);
 
         $middleware->alias([
             'role' => \App\Http\Middleware\EnsureUserHasRole::class,
+            // The workspace picked at sign-in (App\Services\StaffRoles).
+            'workspace' => \App\Http\Middleware\EnsureWorkspace::class,
             'password.change' => \App\Http\Middleware\RequirePasswordChange::class,
             // Every export: a file the browser must fetch afresh each time.
             'never-cached' => \App\Http\Middleware\NeverCached::class,
             // The parent app's routes: a parent's token only. See routes/api.php.
             'parent' => \App\Http\Middleware\EnsureParent::class,
+            // Anything sent to families: a double click sends once. See SendOnce.
+            'send-once' => \App\Http\Middleware\SendOnce::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

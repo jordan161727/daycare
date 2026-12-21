@@ -58,7 +58,11 @@ class ParentPortal
             ->where(fn ($q) => $q->whereNull('restriction')->orWhere('restriction', ''))
             ->whereHas('child', fn ($q) => $q->whereIn('status', self::CHILD_STATUSES))
             ->with('child')
-            ->get();
+            ->get()
+            // One parent a child uses the app (24 Nov 2026): only the
+            // children this person is the App parent of (AppParent).
+            ->filter(fn (ChildPerson $link) => AppParent::is($link->child_id, $person->id))
+            ->values();
     }
 
     /** @return Collection<int, Child> */
@@ -155,7 +159,36 @@ class ParentPortal
         return $person;
     }
 
-    /** A token for the app: says it is a parent's, and lasts a while. */
+    /** Who a username, or a mobile number written any way, belongs to. */
+    public function personForLogin(string $login): ?Person
+    {
+        $login = trim($login);
+        $isPhone = ! preg_match('/[a-z]/i', $login) && strlen(Person::digits($login)) >= 10;
+
+        return $isPhone
+            ? $this->personForPhone($login)
+            : ParentAccount::where('username', ParentAccount::normalise($login))->first()?->person;
+    }
+
+    /**
+     * What the hourly password limit counts against: the parent, however the
+     * login is written — username, "5855550135", "+1 (585) 555-0135" all share
+     * one allowance (QA, 24 Nov 2026). A login that matches nobody is counted
+     * as written, normalised the same way.
+     */
+    public function loginThrottleKey(string $login): string
+    {
+        $person = $this->personForLogin($login);
+        if ($person) {
+            return 'person:'.$person->id;
+        }
+        $digits = Person::digits($login);
+
+        return ! preg_match('/[a-z]/i', $login) && strlen($digits) >= 10
+            ? 'phone:'.substr($digits, -10)
+            : 'login:'.ParentAccount::normalise($login);
+    }
+
     /**
      * Sign in with the username (or mobile number) and password the parent
      * chose. The same rules as a code apply: a person who may no longer use
@@ -165,13 +198,7 @@ class ParentPortal
      */
     public function passwordLogin(string $login, string $password): ?Person
     {
-        $login = trim($login);
-        $isPhone = ! preg_match('/[a-z]/i', $login) && strlen(Person::digits($login)) >= 10;
-
-        $person = $isPhone
-            ? $this->personForPhone($login)
-            : ParentAccount::where('username', ParentAccount::normalise($login))->first()?->person;
-
+        $person = $this->personForLogin($login);
         $account = $person?->parentAccount;
 
         if (! $account) {
@@ -196,6 +223,16 @@ class ParentPortal
      */
     public function issueToken(Person $person, string $device, bool $viaCode = false): string
     {
+        // Signed in: the parent is Active on the child card from now on, and
+        // the invite link they were texted is used (24 Nov 2026).
+        app(ParentOnboarding::class)->activate($person);
+
+        // Signed in as the only possible App parent of a child: written down,
+        // so a second parent's number put right later does not lock them out.
+        foreach ($this->links($person) as $link) {
+            AppParent::pin($link);
+        }
+
         return $person->createToken(
             Str::limit($device ?: 'Parent app', 60, ''),
             $viaCode ? ['parent', 'code'] : ['parent'],
@@ -277,6 +314,7 @@ class ParentPortal
                 'id' => $last->id,
                 'preview' => $last->body ? Str::limit($last->body, 120) : (($last->media ?? []) !== [] ? '📷 Photo' : ''),
                 'from_me' => $last->direction === Message::IN && $last->person_id === $person->id,
+                'urgent' => (bool) $last->urgent,
                 'sent_at' => $this->iso($last->sent_at ?? $last->created_at),
             ] : null,
             'last_message_at' => $this->iso($t->last_message_at),
@@ -329,6 +367,8 @@ class ParentPortal
                 'url' => isset($x['path']) ? app(Messaging::class)->mediaUrl($x['path']) : ($x['url'] ?? null),
             ])->values()->all(),
             'channel' => $m->channel ?? Message::SMS,
+            // Urgent (9 Dec 2026): show it marked, e.g. a red Urgent tag.
+            'urgent' => (bool) $m->urgent,
             'sent_at' => $this->iso($m->sent_at ?? $m->created_at),
         ];
     }
@@ -395,7 +435,12 @@ class ParentPortal
             ? $q->whereHas('child', fn ($c) => $c->where('status', 'Active'))
             : $q->where('child_id', $t->child_id)->whereHas('child', fn ($c) => $c->whereIn('status', self::CHILD_STATUSES));
 
-        return $q->pluck('person_id')->unique()->values()->all();
+        // Only each child's App parent uses the app (24 Nov 2026).
+        $childIds = $q->pluck('child_id')->unique();
+        $all = ChildPerson::whereIn('child_id', $childIds)->get()->groupBy('child_id');
+
+        return $childIds->map(fn ($id) => AppParent::of($all[$id] ?? collect())['link']?->person_id)
+            ->filter()->unique()->values()->all();
     }
 
     /** A push for a message the centre sent. @return int phones it went to */
@@ -409,10 +454,17 @@ class ParentPortal
         };
         $body = $m->body ? Str::limit($m->body, 140) : '📷 Photo';
 
-        // Version 2: a parent can switch messages or announcements off in the app.
-        $to = ParentNotificationPref::wanting($personIds ?? $this->audience($t), $t->isAnnouncement() ? 'announcements' : 'messages');
+        // Version 2: a parent can switch messages or announcements off in the
+        // app. An urgent message gets through anyway (9 Dec 2026).
+        $audience = $personIds ?? $this->audience($t);
+        $to = $m->urgent ? $audience : ParentNotificationPref::wanting($audience, $t->isAnnouncement() ? 'announcements' : 'messages');
+        $data = ['thread_id' => $t->id, 'message_id' => $m->id];
+        if ($m->urgent) {
+            $title = 'Urgent · '.$title;
+            $data['urgent'] = true;
+        }
 
-        return $this->push->send($to, $title, $body, ['thread_id' => $t->id, 'message_id' => $m->id]);
+        return $this->push->send($to, $title, $body, $data);
     }
 
     private function iso($at): ?string

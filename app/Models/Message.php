@@ -31,11 +31,15 @@ class Message extends Model
 
     public const APP = 'app';
 
-    protected $fillable = ['thread_id', 'direction', 'channel', 'body', 'user_id', 'person_id', 'media', 'broadcast_key', 'delivered', 'skipped', 'sent_at'];
+    protected $fillable = ['thread_id', 'direction', 'channel', 'body', 'user_id', 'person_id', 'media', 'broadcast_key', 'delivered', 'skipped', 'sent_to', 'sent_at', 'urgent'];
 
     protected $casts = [
+        // Urgent (9 Dec 2026): to the app and by text too.
+        'urgent' => 'boolean',
         'media' => 'array',
         'skipped' => 'array',
+        // Who it went to, by name: [{name, rel}, ...] (24 Nov 2026).
+        'sent_to' => 'array',
         'sent_at' => 'datetime',
         'delivered' => 'integer',
     ];

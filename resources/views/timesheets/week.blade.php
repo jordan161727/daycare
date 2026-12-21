@@ -74,8 +74,12 @@
          ============================================================ --}}
     {{-- Layout in classes, not inline: x-show restores display to '' when
          it shows an element again, which would drop an inline flex. --}}
+    {{-- Kept up to date in place (QA, 15 Dec 2026): a clock-in, clock-out,
+         break or room change on any device redraws these three parts from a
+         fresh copy of the page (data-live-sync-swap, resources/js/live-sync.js)
+         — no reload, the view, filter and open panel stay as they are. --}}
     <div x-show="view === 'live'" x-cloak class="live-wrap" data-live>
-        <section style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;" data-live-cards>
+        <section style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;" data-live-cards data-live-sync-swap="staff-cards">
             <div class="ch-card stat-card"><span class="l">Clocked in now</span><span class="n">{{ $counts['in'] }} <small>of {{ $counts['due_now'] }} due by now</small></span></div>
             <div class="ch-card stat-card"><span class="l">Late / not in</span><span class="n" style="{{ $counts['late'] > 0 ? 'color: #be123c;' : '' }}">{{ $counts['late'] }}</span></div>
             <div class="ch-card stat-card"><span class="l">Due later today</span><span class="n">{{ $counts['due'] }}</span></div>
@@ -83,7 +87,7 @@
             <div class="ch-card stat-card"><span class="l">Hours so far today</span><span class="n">{{ $counts['hours'] }}</span></div>
         </section>
 
-        <section class="ch-card" style="overflow: hidden;">
+        <section class="ch-card" style="overflow: hidden;" data-live-sync-swap="staff-live">
             <div style="padding: 16px 20px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; border-bottom: 1px solid #e7e9f0;">
                 <h2 style="margin: 0; font-size: 17px; font-weight: 700;">Today · live as of <span x-text="now">{{ now()->format('g:i A') }}</span></h2>
                 {{-- The pills narrow the list without a round trip: every
@@ -142,7 +146,7 @@
          History: the week, and the panel that corrects a day.
          ============================================================ --}}
     <div x-show="view === 'hist'" x-cloak class="hist-wrap" data-history>
-        <section class="ch-card" style="flex: 999 1 720px; min-width: 0; overflow: hidden;">
+        <section class="ch-card" style="flex: 999 1 720px; min-width: 0; overflow: hidden;" data-live-sync-swap="staff-grid">
             <div style="padding: 16px 20px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; border-bottom: 1px solid #e7e9f0;">
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <a class="btn" href="{{ route('staff.timesheets', $weekBack) }}" aria-label="Previous week" title="Previous week">‹</a>
@@ -215,7 +219,7 @@
                                         @endif
                                     </td>
                                 @endforeach
-                                <td style="text-align: right; font-weight: 700; font-variant-numeric: tabular-nums;" data-hours="{{ $row['id'] }}">{{ $row['total'] }}</td>
+                                <td style="text-align: right; font-weight: 700; font-variant-numeric: tabular-nums;" data-hours="{{ $row['id'] }}"><span data-hours-total>{{ $row['total'] }}</span><span class="muted" style="display: {{ $row['total_live'] ? 'block' : 'none' }}; font-size: 11px; font-weight: 500;" data-hours-live>incl. shift in progress</span></td>
                             </tr>
                         @endforeach
                         @if($rows->isEmpty())
@@ -230,7 +234,7 @@
         </section>
 
         {{-- ---- Correct a day ---- --}}
-        <aside class="ch-card" style="flex: 1 1 300px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px;" data-correct-panel>
+        <aside class="ch-card" style="flex: 1 1 300px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 80px;" tabindex="-1" aria-label="Correct a day" data-correct-panel>
             <div x-show="! p && ! loading" style="display: flex; flex-direction: column; gap: 6px;">
                 <span style="font-size: 17px; font-weight: 700;">Correct a day</span>
                 <span style="font-size: 14px; line-height: 1.5;" class="muted">Click any day to fix it — for example a teacher who forgot to clock in. The original punch is kept and the change is logged with your name.</span>
@@ -351,6 +355,8 @@ function staffAttendance(opts) { return {
 
     show(view) {
         this.view = view;
+        // A part that changed while it was hidden (live sync skips it) is drawn again now it shows.
+        this.$nextTick(() => window.liveSync?.swapStale?.());
         const url = new URL(window.location.href);
         if (view === 'hist') url.searchParams.set('view', 'hist'); else url.searchParams.delete('view');
         history.replaceState(null, '', url);
@@ -381,6 +387,15 @@ function staffAttendance(opts) { return {
         } finally {
             this.loading = false;
         }
+        // The panel sits below the grid on a narrow screen: bring it into
+        // view and put the keyboard on it (QA, 22 Dec 2026).
+        this.$nextTick(() => {
+            const panel = document.querySelector('[data-correct-panel]');
+            if (! panel) return;
+            panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+            const first = panel.querySelector('input:not([disabled]), select:not([disabled])');
+            (first || panel).focus({preventScroll: true});
+        });
     },
 
     cancel() {
@@ -554,7 +569,10 @@ function staffAttendance(opts) { return {
         if (cell) cell.innerHTML = this.cellHtml(data);
 
         const hours = document.querySelector('[data-hours="' + data.staff.id + '"]');
-        if (hours) hours.textContent = data.hours_label;
+        if (hours) {
+            hours.querySelector('[data-hours-total]').textContent = data.hours_label;
+            hours.querySelector('[data-hours-live]').style.display = data.hours_live ? 'block' : 'none';
+        }
 
         const count = flag => document.querySelectorAll('[data-week-grid] [data-flag="' + flag + '"]').length;
         this.fixCount = count('fix'); this.lateCount = count('late'); this.editCount = count('edit');

@@ -521,17 +521,19 @@ class KioskHardeningTest extends TestCase
 
     /* ================= K5 — titles ================= */
 
-    public function test_K5_the_titles_carry_the_centres_name(): void
+    // The titles carry the app's one name, as every page's does (QA, 15 Dec
+    // 2026), and never the framework's.
+    public function test_K5_the_titles_carry_the_apps_name(): void
     {
         config(['app.name' => 'Laravel']);
 
         $this->pair($this->tablet);
-        $this->get(route('room.kiosk'))->assertSee('<title>Room tablet — Sunny Hill Daycare</title>', false)->assertDontSee('Laravel');
+        $this->get(route('room.kiosk'))->assertSee('<title>Room tablet · AngelNest</title>', false)->assertDontSee('Laravel');
 
         $this->pair($this->door);
-        $this->get(route('clock.kiosk'))->assertSee('<title>Staff time clock — Sunny Hill Daycare</title>', false)->assertDontSee('Laravel');
+        $this->get(route('clock.kiosk'))->assertSee('<title>Staff time clock · AngelNest</title>', false)->assertDontSee('Laravel');
 
-        $this->get(route('kiosk.index'))->assertSee('<title>Check in — Sunny Hill Daycare</title>', false);
+        $this->get(route('kiosk.index'))->assertSee('<title>Check in · AngelNest</title>', false);
     }
 
     /* ================= K6 — US spelling ================= */
@@ -579,8 +581,10 @@ class KioskHardeningTest extends TestCase
 
         $this->pair($this->door);
         $this->postJson(route('clock.kiosk.identify'), ['pin' => '333333'])->assertJson(['status' => 'locked']);
+        // The tablet itself has had five wrong PINs, so it is not checking
+        // anything for a few minutes (KioskGuessLimit) — stricter still.
         $this->pair($this->tablet);
-        $this->postJson(route('room.kiosk.identify'), ['pin' => '333333'])->assertJson(['status' => 'locked']);
+        $this->postJson(route('room.kiosk.identify'), ['pin' => '333333'])->assertStatus(429)->assertJson(['status' => 'blocked']);
     }
 
     /**
@@ -710,7 +714,9 @@ class KioskHardeningTest extends TestCase
     {
         $this->pair($this->tablet);
 
-        for ($try = 1; $try <= 30; $try++) {
+        // Five wrong PINs, then the tablet stops checking (KioskGuessLimit).
+        // The thirty-a-minute route limit still sits behind it.
+        for ($try = 1; $try <= 5; $try++) {
             $this->postJson(route('room.kiosk.identify'), ['pin' => '000101'])->assertOk();
         }
 

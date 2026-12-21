@@ -387,20 +387,21 @@ class ListUiTest extends TestCase
         $kid = $this->kid('TEST-Badge', 'TEST-Kid');
         $this->actingAs($this->admin)->post(route('children.alerts.store', $kid), ['type' => 'allergy', 'text' => 'TEST Peanuts', 'severity' => 'severe'])->assertRedirect();
         $html = $this->record($kid);
-        $this->assertMatchesRegularExpression('/na-alert--allergy na-alert--severe.*?Allergy: TEST Peanuts.*?Severe/s', $html, 'header badge');
+        // The record header draws it as the profile draft does (9 Dec 2026): "⚠ Allergy: Peanuts · Severe".
+        $this->assertMatchesRegularExpression('/data-record-alerts.*?data-alert-chip="allergy"\s*data-alert-severe\s*>.*?Allergy: TEST Peanuts · Severe/s', $html, 'header badge');
         $this->assertMatchesRegularExpression('/data-alert="0".*?TEST Peanuts/s', $html, 'Health card');
         // The roll shows it too.
         $this->assertMatchesRegularExpression('/na-alert--allergy na-alert--severe.*?TEST Peanuts/s', $this->page([]));
 
         // Missing badge vs Documents card.
-        $this->assertMatchesRegularExpression('/<span class="pill miss">Photo consent unsigned<\/span>/', $html);
-        $this->assertMatchesRegularExpression('/data-document="photo_consent".*?pill miss">Missing</s', $html);
+        $this->assertMatchesRegularExpression('/data-finish-chip>Photo consent unsigned<\/button>/', $html);
+        $this->assertMatchesRegularExpression('/data-document="photo_consent".*?cr-doc-s miss">Missing</s', $html);
 
         // Medical statement expired: Health card vs Documents card.
         ChildDocument::create(['child_id' => $kid->id, 'kind' => 'medical_statement', 'name' => 'Medical statement (yearly)', 'signed_on' => '2025-09-01', 'expires_on' => '2026-09-01']);
         $html = $this->record($kid);
         preg_match('/<span>Medical statement<\/span><span>(.*?)<\/span><\/span>/s', $html, $h);
-        preg_match('/data-document="medical_statement".*?<span class="pill (\w+)">([^<]+)</s', $html, $d);
+        preg_match('/data-document="medical_statement".*?<span class="cr-doc-s (\w+)">([^<]+)</s', $html, $d);
         $this->note('B2 expired medical statement: Health card says "'.trim(strip_tags($h[1] ?? '?')).'"; Documents card says "'.$d[2].'" ('.$d[1].')');
         $this->assertStringNotContainsString('>On file<', $h[1] ?? '', 'Health card must not say On file for an expired statement');
     }
@@ -409,6 +410,8 @@ class ListUiTest extends TestCase
     {
         $kid = $this->kid('TEST-Pct', 'TEST-Kid', ['enrolled_on' => '2025-09-02']);
         $pct = fn () => (int) (preg_match('/Record (\d+)% complete/', $this->record($kid), $m) ? $m[1] : -1);
+        // Photo consent is the form and a Yes to Photos (QA, Dec 2026).
+        $kid->forceFill(['permissions' => ['photos' => ['answer' => 'yes']]])->save();
         $before = $pct();
         $this->actingAs($this->admin)->post(route('children.documents.store', $kid), ['kind' => 'photo_consent', 'file' => UploadedFile::fake()->create('consent.pdf', 50, 'application/pdf')]);
         $after = $pct();
@@ -430,17 +433,27 @@ class ListUiTest extends TestCase
         $menus = [];
         foreach (['Active' => $active, 'Pending' => $pending, 'Withdrawn' => $withdrawn, 'Archived' => $archived] as $label => $kid) {
             $html = $this->record($kid);
-            preg_match('/x-show="statusMenu".*?<\/div>/s', $html, $s);
-            preg_match_all('/<b style="font-weight: 600;">([^<]+)<\/b>/', $s[0] ?? '', $sm);
+            // The status dropdown (9 Dec 2026): each status is ticked (now), greyed (off), or
+            // goes through its step — a panel to open, or a form to post.
+            preg_match('/data-status-menu>(.*?)\n\s*<\/div>/s', $html, $s);
+            preg_match_all('/(?:<form method="POST" action="([^"]+)"[^>]*>.{0,200}?)?(<button type="\w+" class="cr-so [^"]*"[^>]*data-status-option="(\w+)")/s', $s[1] ?? '', $sm, PREG_SET_ORDER);
+            $status = [];
+            foreach ($sm as $m) {
+                $state = preg_match('/class="cr-so [\w-]+ (now|off)"/', $m[2], $c) ? $c[1]
+                    : (preg_match("/openPanel\('(\w+)'\)/", $m[2], $p) ? 'panel:'.$p[1] : 'post:'.basename((string) parse_url($m[1], PHP_URL_PATH)));
+                $status[\App\Models\Child::statusLabel($m[3])] = $state;
+            }
             preg_match('/x-show="menu" x-cloak @click.outside="menu = false" class="menu">(.*?)<\/div>/s', $html, $o);
             preg_match_all('/class="mi"[^>]*>([^<]+)</', $o[1] ?? '', $om);
-            $menus[$label] = ['status' => $sm[1], 'more' => array_map('trim', $om[1])];
+            $menus[$label] = ['status' => $status, 'more' => array_map('trim', $om[1])];
         }
         $this->note('B4 menus: '.json_encode($menus));
-        $this->assertSame(['Withdraw…'], $menus['Active']['status']);
-        $this->assertSame(['Start enrollment', 'Cancel enrollment'], $menus['Pending']['status']);
-        $this->assertSame(['Re-enroll', 'Archive…'], $menus['Withdrawn']['status']);
-        $this->assertSame(['Restore'], $menus['Archived']['status']);
+        $this->assertSame(['Active' => 'now', 'Pending' => 'off', 'Withdrawn' => 'panel:withdraw'], $menus['Active']['status']);
+        $this->assertSame(['Active' => 'panel:start', 'Pending' => 'now', 'Withdrawn' => 'panel:cancel'], $menus['Pending']['status']);
+        $this->assertSame(['Active' => 'post:reenroll', 'Pending' => 'off', 'Withdrawn' => 'now'], $menus['Withdrawn']['status']);
+        $this->assertSame(['Active' => 'off', 'Pending' => 'off', 'Withdrawn' => 'post:unarchive'], $menus['Archived']['status']);
+        // Archiving stays in More for a withdrawn child.
+        $this->assertContains('Archive…', $menus['Withdrawn']['more']);
 
         // Server refuses the invalid transitions.
         $this->actingAs($this->admin)->post(route('children.withdraw', $pending), ['last_day' => '2026-10-29', 'reason' => 'Family choice', 'could_return' => 'Yes', 'note' => 'TEST'])->assertStatus(422);
@@ -478,7 +491,7 @@ class ListUiTest extends TestCase
         $this->link($kid, 'TEST-Gran NoTick', '555-0113', ['can_pickup' => true], 'Grandmother');
         $html = $this->record($kid);
         $this->assertStringContainsString('href="'.route('messages.index', ['child' => $kid->id]).'"', $html);
-        $page = $this->actingAs($this->admin)->get(route('messages.index', ['child' => $kid->id]))->assertOk()->getContent();
+        $page = $this->actingAs($this->admin)->get(route('messages.index', ['child' => $kid->id, 'via' => 'text']))->assertOk()->getContent();
         preg_match('/TEST-Mum Texts \(Mother\)[^"]*/', $page, $g);
         $this->note('B5 message page startWith: '.($g[0] ?? 'not found'));
         $this->assertStringContainsString('TEST-Mum Texts (Mother)', $page);
@@ -505,17 +518,20 @@ class ListUiTest extends TestCase
         $this->note('B6 sign-in status='.$resp->status()." attendance rows $before -> $after");
         $this->assertSame(1, $after - $before);
         // and the record's Attendance card shows today as in.
-        $this->assertMatchesRegularExpression('/class="cd c-today" title="Thu Oct 29[^"]*">29<span[^>]*>8:05/', $this->record($kid));
+        // A day in with its arrival time (Dec 2026 month boxes): green, "8:05a".
+        $this->assertMatchesRegularExpression('/class="cr-cd in" title="Thu Oct 29[^"]*" data-day="29"><i>29<\/i><span>8:05/', $this->record($kid));
     }
 
-    public function test_B7_every_tab_shows_the_right_section(): void
+    public function test_B7_every_index_entry_goes_to_its_card(): void
     {
+        // Since the December 2026 redesign the tabs are a side index and every
+        // section is a card on the one page, always shown.
         $kid = $this->kid('TEST-Tabs', 'TEST-Kid');
         $html = $this->record($kid);
-        $map = ['overview' => 'overview', 'family' => 'family', 'health' => 'health', 'history' => 'history', 'notes' => 'notes', 'attendance' => 'attendance', 'docs' => 'documents'];
-        foreach ($map as $tab => $section) {
-            $this->assertStringContainsString("@click=\"sec = '$tab'\"", $html);
-            $this->assertMatchesRegularExpression('/x-show="sec === \'all\' \|\| sec === \''.$tab.'\'" data-section="'.$section.'"/', $html, "tab $tab shows section $section");
+        $map = ['schedule' => 'overview', 'family' => 'family', 'health' => 'health', 'history' => 'history', 'notes' => 'notes', 'attendance' => 'attendance', 'documents' => 'documents'];
+        foreach ($map as $card => $section) {
+            $this->assertStringContainsString("href=\"#card-$card\"", $html);
+            $this->assertMatchesRegularExpression('/id="card-'.$card.'"[^>]*data-card="'.$card.'" data-section="'.$section.'"/', $html, "index entry $card opens section $section");
         }
     }
 
@@ -532,7 +548,7 @@ class ListUiTest extends TestCase
 
         $html = $this->record($kid);
         foreach (['enrollment_packet', 'immunization_record'] as $k) {
-            preg_match('/data-document="'.$k.'".*?href="([^"]+)" target="_blank">.*?<span class="pill (\w+)">([^<]+)</s', $html, $m);
+            preg_match('/data-document="'.$k.'".*?href="([^"]+)" target="_blank">.*?<span class="cr-doc-s (\w+)">([^<]+)</s', $html, $m);
             $this->assertNotEmpty($m, "$k link");
             $resp = $this->actingAs($this->admin)->get($m[1]);
             $this->note("G1 $k pill='{$m[3]}' GET -> ".$resp->baseResponse->getStatusCode().' type='.$resp->headers->get('content-type').' disposition='.$resp->headers->get('content-disposition').' cache='.$resp->headers->get('cache-control'));
@@ -573,7 +589,7 @@ class ListUiTest extends TestCase
         $kid = $this->kid('TEST-Expiry', 'TEST-Kid');
         ChildDocument::create(['child_id' => $kid->id, 'kind' => 'sunscreen_consent', 'name' => 'Sunscreen', 'signed_on' => '2026-01-01', 'expires_on' => '2026-12-28']);
         $pill = function () use ($kid) {
-            preg_match('/data-document="sunscreen_consent".*?<span class="pill (\w+)">([^<]+)</s', $this->record($kid), $m);
+            preg_match('/data-document="sunscreen_consent".*?<span class="cr-doc-s (\w+)">([^<]+)</s', $this->record($kid), $m);
 
             return $m[2].' ('.$m[1].')';
         };
@@ -583,10 +599,10 @@ class ListUiTest extends TestCase
             $seen[$day] = $pill();
         }
         $this->note('G3 sunscreen expiring 2026-12-28: '.json_encode($seen));
-        $this->assertSame('Renews Dec 28 (ok)', $seen['2026-10-28']);
-        $this->assertSame('Expires Dec 28 (warn)', $seen['2026-10-29']); // 60 days out
-        $this->assertSame('Expires Dec 28 (warn)', $seen['2026-12-28']); // last valid day
-        $this->assertSame('Expired Dec 28 (bad)', $seen['2026-12-29']);
+        $this->assertSame('✓ On file (ok)', $seen['2026-10-28']);
+        $this->assertSame('✓ Expires Dec 28 (warn)', $seen['2026-10-29']); // 60 days out
+        $this->assertSame('✓ Expires Dec 28 (warn)', $seen['2026-12-28']); // last valid day
+        $this->assertSame('Expired (bad)', $seen['2026-12-29']);
     }
 
     public function test_G3b_expired_photo_consent_raises_the_list_chip_and_header_badge(): void
@@ -595,7 +611,7 @@ class ListUiTest extends TestCase
         ChildDocument::where('child_id', $kid->id)->where('kind', 'photo_consent')->update(['expires_on' => '2026-10-28', 'signed_on' => '2025-10-28']);
         $html = $this->page([]);
         $rec = $this->record($kid);
-        preg_match('/data-document="photo_consent".*?<span class="pill (\w+)">([^<]+)</s', $rec, $d);
+        preg_match('/data-document="photo_consent".*?<span class="cr-doc-s (\w+)">([^<]+)</s', $rec, $d);
         $this->note('G3b expired photo consent: Documents card "'.$d[2].'"; list chip present: '.(str_contains($html, 'data-gap="photo"') ? 'yes' : 'no').'; RECORD col: '.(preg_match('/data-child-row="'.$kid->lan.'".*?>(Complete|Photo consent unsigned)</s', $html, $r) ? $r[1] : '?').'; header %: '.(preg_match('/Record (\d+)% complete/', $rec, $p) ? $p[1] : '?'));
         $this->assertStringContainsString('data-gap="photo"', $html, 'an expired consent is not a signed one');
     }
@@ -605,16 +621,18 @@ class ListUiTest extends TestCase
         $kid = $this->complete($this->kid('TEST-Consent', 'TEST-Kid'), photo: false);
         $this->assertStringContainsString('data-gap="photo"', $this->page([]));
         $rec = $this->record($kid);
-        $this->assertStringContainsString('<span class="pill miss">Photo consent unsigned</span>', $rec);
-        $this->assertStringContainsString('data-section="to-finish"', $rec);
+        $this->assertStringContainsString('data-finish-chip>Photo consent unsigned</button>', $rec);
+        $this->assertStringContainsString("openDoc(&#039;photo_consent&#039;)", $rec);
 
+        // The family said Yes to Photos (QA, Dec 2026: the form alone is not consent).
+        $kid->forceFill(['permissions' => ['photos' => ['answer' => 'yes']]])->save();
         // The To-finish card's own "Upload signed form" (file only, no dates).
         $this->actingAs($this->admin)->post(route('children.documents.store', $kid), ['kind' => 'photo_consent', 'file' => UploadedFile::fake()->image('consent.jpg')])->assertRedirect();
         $rec = $this->record($kid);
-        $this->assertStringNotContainsString('<span class="pill miss">Photo consent unsigned</span>', $rec);
-        $this->assertStringNotContainsString('data-section="to-finish"', $rec);
+        $this->assertStringNotContainsString('data-finish-chip>Photo consent unsigned</button>', $rec);
+        $this->assertStringNotContainsString("openDoc(&#039;photo_consent&#039;)", $rec);
         $this->assertStringNotContainsString('data-gap="photo"', $this->page([]));
-        $this->note('G4 after To-finish upload: header '.(preg_match('/Record (\d+)% complete/', $rec, $p) ? $p[1].'%' : '?').', remaining badges: '.(preg_match_all('/<span class="pill miss">([^<]+)<\/span>/', $rec, $b) ? implode(',', $b[1]) : 'none'));
+        $this->note('G4 after To-finish upload: header '.(preg_match('/Record (\d+)% complete/', $rec, $p) ? $p[1].'%' : '?').', remaining badges: '.(preg_match_all('/data-finish-chip>([^<]+)<\/button>/', $rec, $b) ? implode(',', $b[1]) : 'none'));
     }
 
     public function test_G5_documents_are_guarded_by_child_and_role(): void
@@ -705,7 +723,7 @@ class ListUiTest extends TestCase
         $this->link($kid, 'TEST-Two', '555-0002', ['is_emergency' => true, 'priority' => 2], 'Father');
         $html = $this->record($kid);
         preg_match_all('/<button[^>]*class="mv"[^>]*>[↑↓]<\/button>/u', $html, $mv);
-        preg_match('/<button[^>]*>⋯<\/button>/u', $html, $more);
+        preg_match('/<button[^>]*>More ⋯<\/button>/u', $html, $more);
         preg_match('/<button[^>]*data-status-pill[^>]*>/u', $html, $status);
         $this->note('K4 arrow buttons: '.json_encode($mv[0]));
         $this->note('K4 more button: '.($more[0] ?? '?'));
@@ -779,6 +797,22 @@ class ListUiTest extends TestCase
 
         if ($photo) {
             ChildDocument::create(['child_id' => $child->id, 'kind' => 'photo_consent', 'name' => 'Photo consent', 'signed_on' => '2026-09-01']);
+            // Consent is the form and a Yes to Photos (QA, Dec 2026).
+        }
+
+        // The rest of what the one completeness check asks (Child::recordChecks,
+        // QA Dec 2026): every document, a home address, a licence for whoever
+        // collects, and every permission answered.
+        $child->forceFill(['address' => '12 Elm St', 'permissions' => collect(Child::PERMISSIONS)->map(fn () => ['answer' => 'yes'])->all()])->save();
+        foreach (array_keys(Child::DOCUMENT_KINDS) as $kind) {
+            if (! in_array($kind, ['photo_consent', 'allergy_care_plan'], true)) {
+                ChildDocument::create(['child_id' => $child->id, 'kind' => $kind, 'name' => $kind]);
+            }
+        }
+        \App\Models\Person::whereIn('id', $child->personLinks()->pluck('person_id'))->update(['drivers_license' => 'D123']);
+        if (! $photo) {
+            // No photo consent: the family said No to Photos.
+            $child->forceFill(['permissions' => collect(Child::PERMISSIONS)->map(fn ($label, $key) => ['answer' => $key === 'photos' ? 'no' : 'yes'])->all()])->save();
         }
 
         return $child;

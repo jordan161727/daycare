@@ -31,6 +31,9 @@ class DssAttendance
 
     private string $tz;
 
+    /** @var array<string, bool> "child_id|Y-m-d" => booked, for days changed by hand on the register */
+    private array $handBooked = [];
+
     public function __construct()
     {
         $this->tz = config('app.timezone');
@@ -241,6 +244,7 @@ class DssAttendance
 
         $records = Attendance::whereBetween('attendance_date', [$start->toDateString(), $end->toDateString()])
             ->whereIn('child_id', $children->pluck('id'))
+            ->with('returns')
             ->get()
             ->groupBy([fn (Attendance $a) => $a->child_id, fn (Attendance $a) => $a->attendance_date->toDateString()]);
 
@@ -248,6 +252,10 @@ class DssAttendance
             ->whereIn('child_id', $children->pluck('id'))
             ->get()
             ->keyBy(fn (DssDayMark $m) => $m->child_id.'|'.$m->marked_on->toDateString());
+
+        // A day ticked or unticked by hand on the register wins over the
+        // registered days, as it does on the register (QA, 15 Dec 2026).
+        $this->handBooked = \App\Models\ScheduleSlot::overridesBetween($children->pluck('id'), $start->toDateString(), $end->toDateString());
 
         $rows = $children->map(fn (Child $child) => $this->row($child, $days, $weeks, $records->get($child->id, collect()), $marks, $today))->values()->all();
 
@@ -294,13 +302,14 @@ class DssAttendance
         foreach ($days as $day) {
             $iso = $day['date'];
             $dow = Carbon::parse($iso)->dayOfWeekIso;
-            $scheduled = in_array($dow, $booked, true);
+            $scheduled = $this->handBooked[$child->id.'|'.$iso] ?? in_array($dow, $booked, true);
             $enrolled = $child->isEnrolledOn($iso);
             $future = $iso > $today;
             $isToday = $iso === $today;
             $mark = $marks->get($child->id.'|'.$iso);
             $onDay = $records->get($iso, collect());
             $segs = $this->segmentsOf($onDay);
+            $visits = $this->visitsOf($onDay);
             $w = &$wk[$day['week']];
             $w ??= ['act' => 0, 'plan' => 0];
 
@@ -325,13 +334,19 @@ class DssAttendance
                 // Marked not scheduled by hand: the default look, on purpose.
             } elseif ($segs !== []) {
                 $cell = $this->timedCell($segs, $scheduled, $split, $isToday, $agreed);
+                // Trips out and back: the grid keeps first in / last out to edit,
+                // the hours and the KinderConnect file take each visit (QA, 15 Dec 2026).
+                if (count($visits) > count($segs)) {
+                    $cell['visits'] = array_map(fn ($v) => ['in' => self::clock($v[0]), 'out' => self::clock($v[1]), 'seg' => $v[2]], $visits);
+                    $cell['tip'] .= ' · visits '.implode(', ', array_map(fn ($v) => self::clock($v[0]).'–'.($v[1] === null ? '—' : self::clock($v[1])), $visits));
+                }
                 if ($cell['noOut']) {
                     $noOut++;
                 }
-                foreach ($segs as $g) {
+                foreach ($visits as $g) {
                     if ($g[0] !== null && $g[1] !== null) {
-                        $w['act'] += $g[1] - $g[0];
-                        $minutes += $g[1] - $g[0];
+                        $w['act'] += max(0, $g[1] - $g[0]);
+                        $minutes += max(0, $g[1] - $g[0]);
                     } elseif ($g[0] !== null && $isToday && $agreed !== []) {
                         $w['plan'] += max(0, end($agreed)[1] - $g[0]);
                     }
@@ -349,10 +364,11 @@ class DssAttendance
                 // Nobody in the centre was signed in: a day to check, not an absence (QA #3).
                 $cell = ['st' => 'open', 'cls' => 'c-open c-check', 'lines' => [['t' => 'check', 'cls' => '']], 'tip' => 'No sign-ins for anyone this day — enter a closure, or mark Absent or put the times in. Left out of the KinderConnect file until then', 'segs' => $this->segStrings($agreed), 'editable' => true, 'future' => false, 'nodata' => true];
             } elseif ($scheduled) {
+                // Not counted in the week's total, planned or recorded (QA, Dec
+                // 2026: a Monday reading "no time" put 2.5 h into a total the
+                // days on screen did not add up to). The total is the hours the
+                // row shows.
                 $cell = ['st' => 'open', 'cls' => 'c-open', 'lines' => [['t' => 'no time', 'cls' => '']], 'tip' => 'Expected — no times yet', 'segs' => $this->segStrings($agreed), 'editable' => true, 'future' => false];
-                if ($isToday) {
-                    $w['plan'] += $agreedDay;
-                }
             }
 
             $cell['tip'] = Carbon::parse($iso)->format('D M j').' · '.$cell['tip'];
@@ -379,14 +395,19 @@ class DssAttendance
                 $cls = 'risk';
             }
 
-            $big = $done || $t['plan'] === 0 ? self::num($act) : ($partial ? self::num($act) : self::num($tot));
-            if ($partial && $t['plan'] > 0) {
-                $small = '→'.self::num($tot).($cap ? ' / '.self::num($cap) : '');
+            // Recorded and planned are never one unlabelled number (QA, Dec
+            // 2026). Recorded hours are the big figure once there are any;
+            // a week with none yet shows its plan, and says so.
+            $big = $done || $t['plan'] === 0 || $partial ? self::num($act) : self::num($tot);
+            if (! $done && $t['plan'] > 0) {
+                $small = $partial
+                    ? '→'.self::num($tot).' planned'.($cap ? ' / '.self::num($cap) : '')
+                    : 'h planned'.($cap ? ' / '.self::num($cap) : '');
             }
 
             $weekCells[$week['key']] = [
                 'cls' => $cls, 'big' => $big, 'small' => $small,
-                'tip' => Carbon::parse($week['key'])->format('M j').'–'.$week['to'].': '.self::num($act).' h so far'.($t['plan'] ? ', '.self::num($tot).' h if the rest goes as planned' : '').($cap ? ' · authorized '.self::num($cap).' h'.($act > $cap ? ' · OVER by '.self::num($act - $cap).' h' : ($tot > $cap ? ' · will go over' : '')) : ''),
+                'tip' => Carbon::parse($week['key'])->format('M j').'–'.$week['to'].': '.self::num($act).' h recorded'.($t['plan'] ? ', '.self::num($tot).' h if the rest goes as planned' : '').($cap ? ' · authorized '.self::num($cap).' h'.($act > $cap ? ' · OVER by '.self::num($act - $cap).' h' : ($tot > $cap ? ' · will go over' : '')) : ''),
             ];
         }
 
@@ -457,6 +478,26 @@ class DssAttendance
                 $a->signed_out_at ? $this->minutesOf($a->signed_out_at) : null,
             ])
             ->values()->all();
+    }
+
+    /**
+     * The day's visits as [in, out, n] minutes, split at each trip out and
+     * back — n is the row (segment) the visit belongs to.
+     *
+     * @return list<array{0: int, 1: ?int, 2: int}>
+     */
+    private function visitsOf(Collection $onDay): array
+    {
+        $out = [];
+        $n = 0;
+        foreach ($onDay->filter(fn (Attendance $a) => $a->signed_in_at !== null)->sortBy(fn (Attendance $a) => $a->signed_in_at->timestamp) as $row) {
+            foreach ($row->visits() as [$in, $to]) {
+                $out[] = [$this->minutesOf($in), $to ? $this->minutesOf($to) : null, $n];
+            }
+            $n++;
+        }
+
+        return $out;
     }
 
     private function minutesOf(Carbon $at): int
@@ -533,6 +574,12 @@ class DssAttendance
             throw new \InvalidArgumentException('Times can only be put on a day that has happened.');
         }
 
+        if ($state['st'] === 'restore') {
+            $this->restore($child, $date, $state, $by);
+
+            return;
+        }
+
         DB::transaction(function () use ($child, $date, $state, $by) {
             DssDayMark::where('child_id', $child->id)->whereDate('marked_on', $date)->delete();
 
@@ -570,6 +617,74 @@ class DssAttendance
                 $row->save();
 
                 AttendanceAmendment::record($isNew ? AttendanceAmendment::ADDED : AttendanceAmendment::RETIMED, $row, $by, $was ?? $row->signed_in_at);
+            }
+        });
+    }
+
+    /**
+     * A child's day exactly as it stands — its rows, each row's trips out
+     * and back, and the Absent / Not scheduled mark — for Undo to put back.
+     *
+     * Undo used to send back what the cell showed (first in, last out), so
+     * a day with trips out came back as one open sign-in and lost its hours
+     * (QA round 5, B-30). The snapshot is the day itself.
+     *
+     * @return array{st: 'restore', rows: list<array>, mark: ?array}
+     */
+    public function snapshot(Child $child, string $date): array
+    {
+        $rows = Attendance::with('returns')->where('child_id', $child->id)->whereDate('attendance_date', $date)->orderBy('signed_in_at')->get()
+            ->map(fn (Attendance $row) => [
+                'session' => $row->session,
+                'in' => $row->signed_in_at?->toIso8601String(),
+                'out' => $row->signed_out_at?->toIso8601String(),
+                'health_in_code' => $row->health_in_code,
+                'health_in_note' => $row->health_in_note,
+                'health_out_code' => $row->health_out_code,
+                'health_out_note' => $row->health_out_note,
+                'returns' => $row->returns->map(fn ($r) => [
+                    'left_at' => $r->left_at?->toIso8601String(),
+                    'returned_at' => $r->returned_at?->toIso8601String(),
+                ])->values()->all(),
+            ])->values()->all();
+
+        $mark = DssDayMark::where('child_id', $child->id)->whereDate('marked_on', $date)->first();
+
+        return ['st' => 'restore', 'rows' => $rows, 'mark' => $mark ? ['mark' => $mark->mark, 'kept' => $mark->kept] : null];
+    }
+
+    /** Put a snapshot() back: the day's rows, their trips, and its mark. */
+    private function restore(Child $child, string $date, array $state, User $by): void
+    {
+        DB::transaction(function () use ($child, $date, $state, $by) {
+            DssDayMark::where('child_id', $child->id)->whereDate('marked_on', $date)->delete();
+            $this->removeRows($child, $date, $by, []);
+
+            foreach ($state['rows'] ?? [] as $kept) {
+                $row = Attendance::create([
+                    'child_id' => $child->id,
+                    'attendance_date' => $date,
+                    'session' => $kept['session'] ?? null,
+                    'signed_in_at' => filled($kept['in'] ?? null) ? Carbon::parse($kept['in']) : null,
+                    'signed_out_at' => filled($kept['out'] ?? null) ? Carbon::parse($kept['out']) : null,
+                    'health_in_code' => $kept['health_in_code'] ?? null,
+                    'health_in_note' => $kept['health_in_note'] ?? null,
+                    'health_out_code' => $kept['health_out_code'] ?? null,
+                    'health_out_note' => $kept['health_out_note'] ?? null,
+                ]);
+                foreach ($kept['returns'] ?? [] as $trip) {
+                    $row->returns()->create([
+                        'left_at' => filled($trip['left_at'] ?? null) ? Carbon::parse($trip['left_at']) : null,
+                        'returned_at' => filled($trip['returned_at'] ?? null) ? Carbon::parse($trip['returned_at']) : null,
+                        'performed_by' => $by->id,
+                    ]);
+                }
+                AttendanceAmendment::record(AttendanceAmendment::ADDED, $row, $by, $row->signed_in_at);
+            }
+
+            $mark = $state['mark'] ?? null;
+            if (is_array($mark) && in_array($mark['mark'] ?? null, [DssDayMark::ABSENT, DssDayMark::NONE], true)) {
+                DssDayMark::create(['child_id' => $child->id, 'marked_on' => $date, 'created_by' => $by->id, 'mark' => $mark['mark'], 'kept' => $mark['kept'] ?? null]);
             }
         });
     }
@@ -681,7 +796,8 @@ class DssAttendance
                     continue;
                 }
 
-                foreach ($cell['segs'] as $n => $g) {
+                foreach ($cell['visits'] ?? array_map(fn ($g, $i) => $g + ['seg' => $i], $cell['segs'], array_keys($cell['segs'])) as $g) {
+                    $n = $g['seg'];
                     $in = self::minutes($g['in']);
                     $out = self::minutes($g['out']);
                     if ($in === null) {

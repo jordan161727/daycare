@@ -6,7 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     {{-- The center's name, as /kiosk does it, not config('app.name') —
          which is "Laravel" wherever APP_NAME was never set (QA K5, 16 Nov 2026). --}}
-    <title>Room tablet — {{ $companyName }}</title>
+    <title>Room tablet · {{ $appName }}</title>
     @include('layouts.favicon')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -33,6 +33,7 @@
     not by somebody at the door with a coat on. Still no balloons.
 --}}
 <body class="kiosk-touch min-h-dvh text-slate-900 antialiased" style="background: linear-gradient(160deg, #eef2fb 0%, #f7f3fb 55%, #fdf6ec 100%)">
+<x-old-browser-banner />
 
 <div x-data="roomTablet()" x-init="focusEntry()" class="flex min-h-dvh flex-col">
 
@@ -231,6 +232,28 @@
                                 </button>
                             </template>
                         </div>
+
+                        {{-- Out of the rooms (Jordan, 22 Dec 2026): Kitchen and
+                             Chores for anybody, Admin for an administrator
+                             only. Never counted in a ratio; the floor plan
+                             counts who is there. --}}
+                        <template x-if="(staff.places || []).length">
+                            <div>
+                                <p class="mt-4 text-[11px] font-bold uppercase tracking-wider text-slate-400">Or somewhere else</p>
+                                <div class="mt-1.5 grid grid-cols-2 gap-2" data-place-tiles>
+                                    <template x-for="place in staff.places" :key="place.area">
+                                        <button type="button" @click="(place.is_here || ! place.allowed) ? null : punch('check_in', null, place.area)" :disabled="sending || place.is_here || ! place.allowed"
+                                                class="flex min-h-14 flex-col items-start gap-0.5 rounded-xl border-2 border-slate-200 bg-white px-3 py-2 text-left transition active:scale-[0.98]"
+                                                :class="place.is_here ? 'border-dashed bg-slate-50' : (place.allowed ? '' : 'border-dashed bg-slate-50 opacity-60')"
+                                                :style="`border-left: 8px solid ${ { kitchen: '#f59e0b', chores: '#14b8a6', admin: '#64748b' }[place.area] }`"
+                                                :data-place-tile="place.area">
+                                            <span class="text-[15px] font-bold" x-text="place.label"></span>
+                                            <span class="text-[12px] text-slate-500" x-text="place.is_here ? 'You’re here' : place.sub"></span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
 
                         {{-- Start Break under another name. --}}
                         <button x-show="staff.can_break" type="button" @click="punch('break_start')" :disabled="sending" data-take-break
@@ -485,12 +508,12 @@ function roomTablet() { return {
 
     /* ---- the button they pressed ---- */
 
-    async punch(action, room = null) {
+    async punch(action, room = null, place = null) {
         if (this.sending) return;
         this.sending = true;
 
         try {
-            const response = await window.postJson(@js(route('room.kiosk.punch')), { ticket: this.ticket, action, room });
+            const response = await window.postJson(@js(route('room.kiosk.punch')), { ticket: this.ticket, action, room, place });
             const data = await response.json();
 
             if (data.status === 'ok') {
@@ -539,6 +562,8 @@ function roomTablet() { return {
         return {
             not_found: { kind: 'soft', title: 'Not recognized', detail: 'Try again, or ask the office.' },
             locked:    { kind: 'soft', title: 'Not recognized', detail: 'Try again shortly, or ask the office.' },
+            inactive:  { kind: 'bad',  title: 'This PIN or card isn’t active — ask the office.', detail: 'It belongs to an account that can’t clock in right now.' },
+            blocked:   { kind: 'bad',  title: 'Too many tries — ask the office.', detail: 'This screen takes cards and PINs again within {{ (int) config('kiosk.guess_decay_minutes') }} minutes.' },
             not_admin: { kind: 'bad',  title: 'Ask a director', detail: 'Only an administrator’s PIN can set up this tablet.' },
             needs_admin: { kind: 'bad', title: 'Key an administrator’s PIN again', detail: 'Setting up timed out — start again from the PIN.' },
             too_many:  { kind: 'bad',  title: 'Too many tries — wait {{ (int) config('kiosk.setup_decay_minutes') }} minutes', detail: 'Then try again, or ask the office.' },

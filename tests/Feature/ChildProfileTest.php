@@ -211,7 +211,8 @@ class ChildProfileTest extends TestCase
             // And may keep it up to date: a teacher is the one told a new
             // mobile number at the door. What decides rooms, enrolment and
             // billing is still the director's � see ChildRecordEditingTest.
-            ->assertSee('Edit details');
+            ->assertSee('data-card-form="child"', false)
+            ->assertSee('Full enrollment form');
     }
 
     public function test_a_teacher_may_not_read_a_child_in_another_room(): void

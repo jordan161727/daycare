@@ -457,12 +457,12 @@
                         {{-- Each chip says what it is and whether it is the one on (QA #17):
                              a name for a screen reader, which the icon and the
                              bare "3/6" did not give, and aria-pressed. --}}
-                        <button type="button" @click="pickRoom('')" :aria-pressed="room === '' ? 'true' : 'false'" :aria-label="'All rooms, ' + centreIn + ' of ' + centreCount + ' in'" data-room-chip="" :class="room === '' ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10'" class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition">
-                            All <span class="ml-0.5 opacity-60 tabular-nums" x-text="centreIn + '/' + centreCount" :title="centreIn + ' of ' + centreCount + ' in'"></span>
+                        <button type="button" @click="pickRoom('')" :aria-pressed="room === '' ? 'true' : 'false'" :aria-label="'All rooms, ' + centreIn + ' of ' + centreCount + chipWord" data-room-chip="" :class="room === '' ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10'" class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition">
+                            All <span class="ml-0.5 opacity-60 tabular-nums" x-text="centreIn + '/' + centreCount" :title="centreIn + ' of ' + centreCount + chipWord"></span>
                         </button>
                         @foreach($classrooms as $classroom)
-                            <button type="button" @click="pickRoom(@js($classroom))" :aria-pressed="room === @js($classroom) ? 'true' : 'false'" :aria-label="@js($classroom) + ', ' + roomIn(@js($classroom)) + ' of ' + roomCount(@js($classroom)) + ' in'" data-room-chip="{{ $classroom }}" :class="room === @js($classroom) ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10'" class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition">
-                            <x-room-icon :room="$classroom" size="text-sm" /> {{ $classroom }} <span class="ml-0.5 opacity-60 tabular-nums" x-text="roomIn(@js($classroom)) + '/' + roomCount(@js($classroom))" :title="roomIn(@js($classroom)) + ' of ' + roomCount(@js($classroom)) + ' in'"></span>@if($roomWarnings[$classroom] ?? null)<span class="ml-0.5 text-amber-600 dark:text-amber-300" title="{{ $roomWarnings[$classroom] }}" data-capacity-warning="{{ $classroom }}">⚠</span>@endif
+                            <button type="button" @click="pickRoom(@js($classroom))" :aria-pressed="room === @js($classroom) ? 'true' : 'false'" :aria-label="@js($classroom) + ', ' + roomIn(@js($classroom)) + ' of ' + roomCount(@js($classroom)) + chipWord" data-room-chip="{{ $classroom }}" :class="room === @js($classroom) ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900' : 'border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10'" class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition">
+                            <x-room-icon :room="$classroom" size="text-sm" /> {{ $classroom }} <span class="ml-0.5 opacity-60 tabular-nums" x-text="roomIn(@js($classroom)) + '/' + roomCount(@js($classroom))" :title="roomIn(@js($classroom)) + ' of ' + roomCount(@js($classroom)) + chipWord"></span>@if($roomWarnings[$classroom] ?? null)<span class="ml-0.5 text-amber-600 dark:text-amber-300" title="{{ $roomWarnings[$classroom] }}" data-capacity-warning="{{ $classroom }}">⚠</span>@endif
                             </button>
                         @endforeach
                     </div>
@@ -499,7 +499,9 @@
                                  first; Alpine takes over and moves them with
                                  every tap. --}}
                             <span title="Ticked for this day — any session — or marked Absent, plus anyone who came in unbooked, in the room being looked at"><b class="font-bold text-sky-600 dark:text-sky-400" x-text="expectedCount">{{ $dayCounts['expected'] }}</b> booked today</span>
-                            <span title="Signed in on this day, whether still here or gone home"><b class="font-bold text-emerald-600 dark:text-emerald-400" x-text="presentCount">{{ $dayCounts['in'] }}</b> in</span>
+                            <span title="Signed in on this day, whether still here or gone home"><b class="font-bold text-emerald-600 dark:text-emerald-400" x-text="presentCount">{{ $dayCounts['in'] }}</b> arrived</span>
+                            {{-- Today: on the premises now, the dashboard's "in" (ChildPresence). --}}
+                            <span x-show="countingToday" @if($dayCounts['here'] === null) x-cloak @endif title="Signed in and not signed out: on the premises now" data-here-count><b class="font-bold text-teal-600 dark:text-teal-400" x-text="hereCount">{{ $dayCounts['here'] ?? 0 }}</b> here now</span>
                             <span x-show="markedAbsentCount > 0" @if($dayCounts['absent'] === 0) x-cloak @endif title="Expected and marked Absent — or, on a day that is over, expected and never came"><b class="font-bold text-rose-600 dark:text-rose-400" x-text="markedAbsentCount">{{ $dayCounts['absent'] }}</b> absent</span>
                             <span title="Expected, not signed in and not marked Absent. Nobody is still to come on a day that is over or in a locked week."><b class="font-bold text-amber-600 dark:text-amber-400" x-text="awaitedCount">{{ $dayCounts['still_to_come'] }}</b> still to come</span>
                             {{-- Of those, over an hour past an agreed time: late, never absent (RoomCounts::isLate). --}}
@@ -578,7 +580,7 @@
                                         :disabled="! canTap(today)"
                                         class="group rounded-2xl border border-transparent px-2 py-4 text-center transition hover:-translate-y-0.5 hover:border-indigo-200 hover:bg-indigo-50/40 focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-default disabled:hover:translate-y-0 disabled:hover:border-transparent disabled:hover:bg-transparent dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10"
                                         :data-presence="isHere(child) ? 'in' : (isDone(child) ? 'out' : 'absent')"
-                                        :aria-label="child.name + ', ' + roomLabel(child) + ': ' + cardState(child) + '. ' + cardTitle(child)">
+                                        :aria-label="child.name + ', ' + roomLabel(child) + (child.room_fit === 'mismatch' && child.room_fit_text ? ' (' + child.room_fit_text + ')' : '') + ': ' + cardState(child) + '. ' + cardTitle(child)">
                                     {{-- Faded until the child is here, so the room reads
                                          at a glance: the faces in colour are the ones in
                                          the building. Back to full colour once in; faded
@@ -592,7 +594,7 @@
                                         <span x-show="isDone(child)" x-cloak class="absolute -bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-400 px-2.5 py-0.5 text-[0.6875rem] font-semibold text-white shadow-sm ring-2 ring-white dark:ring-night-900" aria-hidden="true">Checked out</span>
                                     </span>
                                     <span class="mt-3 block truncate text-[0.9333rem] font-semibold transition" :class="isHere(child) ? '' : 'text-slate-400 dark:text-slate-500'" x-text="child.name"></span>
-                                    <span class="mt-0.5 block text-xs text-slate-500 dark:text-slate-400" x-text="roomLabel(child)"></span>
+                                    <span class="mt-0.5 block text-xs text-slate-500 dark:text-slate-400"><span x-text="roomLabel(child)"></span><span x-show="roomMark(child)" x-cloak class="ml-0.5" :class="roomClass(child)" x-text="roomMark(child)" :title="roomTitle(child)" data-room-mark></span></span>
                                     <span class="mt-2 block text-xs"
                                           :class="isHere(child) ? 'font-semibold text-emerald-700 dark:text-emerald-300' : (isDone(child) ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500')"
                                           x-text="cardState(child)"></span>
@@ -612,7 +614,7 @@
                              columns stepping in and out. Left off when no such
                              room is on the sheet, because then the taller row
                              would be empty space on every line. --}}
-                        <table class="att-table w-full min-w-[72rem] {{ $children->contains(fn ($row) => count($row->sessions()) > 1) ? 'att-split' : '' }}">
+                        <table class="att-table w-full min-w-[63rem] {{ $children->contains(fn ($row) => count($row->sessions()) > 1) ? 'att-split' : '' }}">
                             <thead>
                                 <tr>
                                     {{-- The LAN, not a row number: it is what the paper
@@ -637,9 +639,11 @@
                                          was agreed for. The room is under the name too — the
                                          column is what the eye runs down, the line under the
                                          name is what it reads in place. --}}
+                                    {{-- Age and date of birth sit under the name rather
+                                         than in two columns of their own: those two
+                                         columns were what pushed Friday off a laptop and
+                                         left a tablet with Monday and Tuesday. --}}
                                     <th scope="col" class="att-th att-meta att-w-room">Classroom</th>
-                                    <th scope="col" class="att-th att-meta att-w-dob" title="Date of birth, year/month/day">DOB</th>
-                                    <th scope="col" class="att-th att-meta att-w-age">Age</th>
                                     <th scope="col" class="att-th att-meta att-w-hours" title="The hours agreed on the child's record">Hours</th>
                                     @foreach($weekDates as $date)
                                         @php($iso = $date->toDateString())
@@ -682,6 +686,7 @@
                                                          column of their own. --}}
                                                     <a x-show="canOpenProfile" :href="profileUrl(child.lan)" class="att-name truncate underline-offset-2 hover:text-indigo-600 hover:underline dark:hover:text-indigo-300" x-text="child.name" :title="'Open ' + child.first_name + '\'s record' + (child.schedule_hours ? ' — here ' + child.schedule_hours : '')"></a>
                                                     <span x-show="! canOpenProfile" class="att-name truncate" x-text="child.name" :title="child.schedule_hours ? child.first_name + ' is here ' + child.schedule_hours : ''"></span>
+                                                    <span x-show="child.age || child.birth_date" class="att-sub truncate" x-text="[child.age, child.birth_date].filter(Boolean).join(' · ')" title="Age · date of birth"></span>
                                                     {{-- No room here: it has a column of its own three
                                                          along, and a row does not need to say it twice.
 
@@ -707,11 +712,9 @@
                                         <td class="att-td att-meta att-w-room">
                                             <span class="inline-flex items-center gap-0.5" :class="roomClass(child)" :title="roomTitle(child)">
                                                 <span x-text="roomLabel(child)"></span>
-                                                <span x-show="roomMark(child)" x-cloak x-text="roomMark(child)" :title="roomTitle(child)" :aria-label="roomTitle(child)" role="img"></span>
+                                                <span x-show="roomMark(child)" x-cloak x-text="roomMark(child)" :title="roomTitle(child)" :aria-label="roomTitle(child)" role="img" data-room-mark></span>
                                             </span>
                                         </td>
-                                        <td class="att-td att-meta att-w-dob" :class="blankClass(child.birth_date)" x-text="child.birth_date || '—'"></td>
-                                        <td class="att-td att-meta att-w-age" :class="blankClass(child.age)" x-text="child.age || '—'"></td>
                                         {{-- One time a line. The guard is
                                              schedule_hours because that is null
                                              until both ends are agreed, and half
@@ -745,11 +748,25 @@
                     {{-- Phone layout: one card per child, one row per day. --}}
                     <template x-if="isPhone && mode === 'sheet'">
                     <div class="divide-y divide-slate-200 dark:divide-white/10">
-                        <div class="flex items-center justify-between px-3 py-2">
-                            <button type="button" @click="toggleSort(sortBy)" class="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                                <span>Student</span>
-                                <span class="text-[0.6667rem] leading-none text-slate-400" x-text="sortedBy('lan') ? (sortDirection === 'asc' ? '▲ LAN' : '▼ LAN') : (sortDirection === 'asc' ? '▲ A–Z' : '▼ Z–A')"></span>
-                            </button>
+                        {{-- Sort on phones (QA, 15 Dec 2026): the table's LAN and
+                             Student headers are not drawn here, and the one button
+                             left only turned the current order round. Both are
+                             here, as on the desktop: press one to sort by it, press
+                             it again to turn it round. --}}
+                        <div class="flex items-center justify-between gap-2 px-3 py-2">
+                            <div class="inline-flex items-center gap-1" role="group" aria-label="Sort children" data-phone-sort>
+                                <span class="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Sort</span>
+                                @foreach(['lan' => 'LAN', 'name' => 'Name'] as $column => $label)
+                                    <button type="button" @click="toggleSort('{{ $column }}')" data-sort="{{ $column }}"
+                                            :aria-pressed="sortedBy('{{ $column }}') ? 'true' : 'false'"
+                                            :title="sortedBy('{{ $column }}') ? (sortDirection === 'asc' ? 'Sorted by {{ $label }}, ascending — press to reverse' : 'Sorted by {{ $label }}, descending — press to reverse') : 'Sort by {{ $label }}'"
+                                            class="inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-xs font-semibold transition"
+                                            :class="sortedBy('{{ $column }}') ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-400/50 dark:bg-indigo-500/15 dark:text-indigo-200' : 'border-slate-200 text-slate-500 dark:border-white/10 dark:text-slate-400'">
+                                        <span>{{ $label }}</span>
+                                        <span x-show="sortedBy('{{ $column }}')" class="text-[0.6667rem] leading-none" x-text="sortDirection === 'asc' ? '↑' : '↓'"></span>
+                                    </button>
+                                @endforeach
+                            </div>
                             <span class="text-[0.7333rem] text-slate-400">{{ $weekDates->first()->format('M d') }} – {{ $weekDates->last()->format('M d') }}</span>
                         </div>
                         <template x-for="child in filteredChildren" :key="'card-' + child.id">
@@ -759,7 +776,10 @@
                                     <div class="min-w-0 flex-1">
                                         <a x-show="canOpenProfile" :href="profileUrl(child.lan)" class="block truncate text-sm font-semibold underline-offset-2 hover:text-indigo-600 hover:underline" x-text="child.name"></a>
                                         <p x-show="! canOpenProfile" class="truncate text-sm font-semibold" x-text="child.name"></p>
-                                        <p class="truncate text-xs text-slate-500" x-text="[roomLabel(child), child.birth_date, child.schedule_hours].filter(Boolean).join(' · ')" title="Room, date of birth and the hours agreed"></p>
+                                        {{-- The room's ⚠ / ✎ rides along here too (B-25): a phone draws
+                                             these cards instead of the sheet, and the mark
+                                             was only ever in the sheet's room cell. --}}
+                                        <p class="truncate text-xs text-slate-500" title="Room, date of birth and the hours agreed"><span x-text="roomLabel(child)"></span><span x-show="roomMark(child)" x-cloak class="ml-0.5" :class="roomClass(child)" x-text="roomMark(child)" :title="roomTitle(child)" :aria-label="roomTitle(child)" role="img" data-room-mark></span><span x-text="[child.birth_date, child.schedule_hours].filter(Boolean).map(part => ' · ' + part).join('')"></span></p>
                                     </div>
                                     <span class="text-xs tabular-nums text-slate-400" x-text="child.lan" title="Learner account number"></span>
                                 </div>
@@ -985,16 +1005,17 @@
         x-show="notice"
         x-cloak
         x-transition.opacity
-        @keydown.escape.window="notice = ''"
+        @keydown.escape.window="notice = ''; noticeTitle = ''"
         class="fixed inset-0 z-50 grid place-items-center bg-slate-900/60 p-4"
         role="alertdialog"
         aria-modal="true"
     >
-        <div @click.outside="notice = ''" class="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl dark:border-white/10 dark:bg-slate-900">
+        <div @click.outside="notice = ''; noticeTitle = ''" class="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl dark:border-white/10 dark:bg-slate-900">
             <span class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-amber-100 text-2xl font-bold text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">!</span>
-            <h2 class="mt-3 text-base font-bold text-slate-900 dark:text-white">Cannot sign in</h2>
+            {{-- A time typed wrong is not a refused sign-in (QA, 22 Dec 2026). --}}
+            <h2 class="mt-3 text-base font-bold text-slate-900 dark:text-white" x-text="noticeTitle || 'Cannot sign in'" data-notice-title>Cannot sign in</h2>
             <p class="mt-1.5 text-sm text-slate-600 dark:text-slate-300" x-text="notice"></p>
-            <button type="button" @click="notice = ''" x-ref="noticeOk" class="mt-5 w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700">OK</button>
+            <button type="button" @click="notice = ''; noticeTitle = ''" x-ref="noticeOk" class="mt-5 w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700">OK</button>
         </div>
     </div>
 </div>
@@ -1586,6 +1607,13 @@ function attendanceApp() { return {
             if (localStorage.getItem('attendance.view') === 'sheet') this.mode = 'sheet';
         } catch { /* the sheet, then */ }
 
+        // ?search=Maeve Adkins — the "Check out" button in the not-checked-out
+        // email opens the register on that one child (15 Dec 2026).
+        try {
+            const asked = new URLSearchParams(window.location.search).get('search');
+            if (asked) this.search = asked;
+        } catch { /* the whole roll, then */ }
+
         this.buildAfterPaint();
     },
 
@@ -1683,6 +1711,8 @@ function attendanceApp() { return {
     saving: false,
     saveError: '',
     notice: '',
+    // The modal's heading; empty is "Cannot sign in".
+    noticeTitle: '',
     {{-- The avatar is drawn here rather than in Alpine, so the roster, the
          record and this page all get the same face out of the one component —
          a second copy of the drawing in JavaScript would drift from it within
@@ -1848,6 +1878,10 @@ function attendanceApp() { return {
         return this.countChildren.filter(child => this.hasAnyAttendanceForDate(child.id, this.countDate)).length;
     },
     get absentCount() { return this.enrolledCount - this.presentCount; },
+    // On the premises now (ChildPresence): today only. "Arrived" counts the
+    // children who have been and gone as well (QA, Dec 2026).
+    get countingToday() { return this.countDate === this.today; },
+    get hereCount() { return this.countChildren.filter(child => this.isHere(child)).length; },
 
     /*
      * Who the day was planned for.
@@ -1955,15 +1989,20 @@ function attendanceApp() { return {
      * chosen, so a chip that changed when another chip was pressed would be
      * answering a question about somewhere else.
      */
+    // Today a chip says who is here now, as the dashboard and Teacher
+    // Attendance do; another day, who arrived (QA, Dec 2026: "Toddler 1 of
+    // 10 in" for a child who had gone home).
     roomIn(room) {
-        return this.childrenData.filter(
-            child => child.classroom === room && this.hasAnyAttendanceForDate(child.id, this.countDate)
-        ).length;
+        return this.childrenData.filter(child => child.classroom === room && this.chipCounts(child)).length;
     },
+    chipCounts(child) {
+        return this.countingToday ? this.isHere(child) : this.hasAnyAttendanceForDate(child.id, this.countDate);
+    },
+    get chipWord() { return this.countingToday ? ' here now' : ' arrived'; },
 
     /** The same reading for the whole centre, so the All chip matches the rest. */
     get centreIn() {
-        return this.childrenData.filter(child => this.hasAnyAttendanceForDate(child.id, this.countDate)).length;
+        return this.childrenData.filter(child => this.chipCounts(child)).length;
     },
     // How a column says it has nothing for this child.
     //
@@ -2380,6 +2419,7 @@ function attendanceApp() { return {
             .find(([typed, read]) => String(typed || '').trim() !== '' && ! read);
         this.cancelRetime();
         if (bad) {
+            this.noticeTitle = 'Check the times';
             this.notice = '“' + String(bad[0]).trim() + '” is not a time — try 8:05a or 5:30p. Nothing was changed.';
 
             return;
@@ -2828,9 +2868,15 @@ function attendanceApp() { return {
             ? 'expected at ' + this.plannedLabel(child.id, date, session)
             : null;
 
+        // An Absent mark is "absent"; "not attending" is the dot alone (QA
+        // round 5, B-28: a screen reader heard "not attending" on Absent).
+        const mark = this.dayMark(child.id, date);
         const state = this.isPresent(child.id, date, session)
             ? this.displayTime(child.id, date, session)
-            : (this.isClosed(date) ? 'center closed' : (ahead || (this.isScheduled(child.id, date, session) ? 'expected' : 'not attending')));
+            : (this.isClosed(date) ? 'center closed'
+                : (mark === 'absent' ? 'absent'
+                    : (mark === 'none' ? 'not attending'
+                        : (ahead || (this.isScheduled(child.id, date, session) ? 'expected' : 'not attending')))));
         const half = session === 'FULL' ? '' : ' ' + this.sessionLabel(session);
 
         return child.name + ' ' + this.dayLabel(date) + half + ': ' + state + (this.canTap(date) ? '' : ', locked');
@@ -2950,6 +2996,14 @@ function attendanceApp() { return {
         // carries it once, and a row read across does not pass the header.
         if (this.isClosed(date)) {
             return this.closureReason(date) + (this.canSignIn(date) ? ' — tap to sign in anyway' : '');
+        }
+
+        // Absent is Absent on the hover too, not "Expected" or "Not attending" (B-28).
+        if (this.dayMark(childId, date) === 'absent') {
+            return this.editing && this.canAmend ? 'Absent. Tap: back to the times it had, or to expected.' : 'Absent.';
+        }
+        if (this.dayMark(childId, date) === 'none') {
+            return this.editing && this.canAmend ? 'Not attending. Tap: Absent.' : 'Not attending.';
         }
 
         // In Edit an empty cell is the plan for the day, and the tap flips it.
@@ -3345,6 +3399,9 @@ function attendanceApp() { return {
                 const problem = await response.json().catch(() => ({}));
                 const firstError = Object.values(problem.errors ?? {}).flat()[0];
 
+                // The pencil's own times were refused (say, out before in):
+                // a heading about the times, not about signing in.
+                this.noticeTitle = 'Check the times';
                 throw new Error(firstError || problem.message || 'Could not move that arrival.');
             }
 

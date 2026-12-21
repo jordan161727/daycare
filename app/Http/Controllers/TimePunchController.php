@@ -465,7 +465,9 @@ class TimePunchController extends Controller
             'history' => $history,
             'cell' => $cell,
             'hours' => $grid->hoursBetween($user, $from, $to),
-            'hours_label' => $grid->duration($grid->minutesBetween($user, $from, $to)),
+            // The Week column, counting a shift still running today.
+            'hours_label' => $grid->shownBetween($user, $from, $to)[0],
+            'hours_live' => $grid->shownBetween($user, $from, $to)[1],
         ];
     }
     public function amend(Request $request, TimesheetPeriod $period, User $user, TimePunch $punch)

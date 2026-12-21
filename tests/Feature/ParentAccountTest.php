@@ -91,6 +91,24 @@ class ParentAccountTest extends TestCase
         }
     }
 
+    public function test_the_hourly_password_limit_counts_the_parent_however_the_login_is_written(): void
+    {
+        $this->accountFor($this->kate);
+        $spellings = ['kate.t', ' KATE.T ', '5855550134', '585-555-0134', '+1 (585) 555-0134'];
+
+        // 20 wrong guesses from many addresses (the per-address limit is not what is tested).
+        for ($i = 0; $i < 20; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.'.($i + 1)])
+                ->postJson('/api/parent/login/password', ['login' => $spellings[$i % 5], 'password' => 'wrong-pass1'])
+                ->assertStatus(422);
+        }
+
+        // A fresh spelling from a fresh address is no fresh allowance.
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.1'])
+            ->postJson('/api/parent/login/password', ['login' => '585.555.0134', 'password' => 'sunshine22'])
+            ->assertStatus(429);
+    }
+
     public function test_a_parent_who_may_no_longer_use_the_app_cannot_sign_in_with_a_password(): void
     {
         $this->accountFor($this->kate);

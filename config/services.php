@@ -40,9 +40,17 @@ return [
     ],
 
     // Texts to families (Phase 9). Used when daycare.messages.driver is twilio.
+    // Sending signs in with an API key (TWILIO_API_KEY_SID / _SECRET) or, if
+    // there is none, the Auth Token. Replies are checked with the Auth Token:
+    // Twilio signs its webhooks with that, never with an API key.
     'twilio' => [
-        'sid' => env('TWILIO_SID'),
-        'token' => env('TWILIO_TOKEN'),
+        'sid' => env('TWILIO_ACCOUNT_SID', env('TWILIO_SID')),
+        'token' => env('TWILIO_AUTH_TOKEN', env('TWILIO_TOKEN')),
+        'api_key' => env('TWILIO_API_KEY_SID'),
+        'api_secret' => env('TWILIO_API_KEY_SECRET'),
+        // A Messaging Service (MG…): sent with it, so its sender pool and
+        // compliance settings (A2P 10DLC) apply.
+        'messaging_service' => env('TWILIO_INFO_SERVICE_SID'),
     ],
 
     // Pushes to the parent app go through Expo (ParentPush). The access token
@@ -51,6 +59,13 @@ return [
         'access_token' => env('EXPO_ACCESS_TOKEN'),
     ],
 
+    // Who sends the password, reset and not-checked-out emails: "mailtrap"
+    // (below) or "smtp" (the MAIL_* account, App\Services\Mail\SmtpMailer).
+    'mail_sender' => strtolower((string) env('MAIL_SENDER', 'mailtrap')),
+
+    // The From name on those emails, whichever sender carries them.
+    'mail_from_name' => env('MAILER_FROM_NAME', 'Little Angels Day Care Center (AngelNest)'),
+
     // Email over Mailtrap's HTTP API (App\Services\Mail\MailtrapMailer).
     // "sandbox" lands every email in a Mailtrap test inbox; "live" delivers.
     'mailtrap' => [
@@ -58,7 +73,7 @@ return [
         'inbox_id' => env('MAILTRAP_INBOX_ID'),
         'mode' => env('MAIL_MODE', 'sandbox'),
         'from' => env('MAIL_FROM', env('MAIL_FROM_ADDRESS')),
-        'from_name' => env('MAIL_FROM_NAME', 'AngelNest'),
+        'from_name' => env('MAILER_FROM_NAME', 'Little Angels Day Care Center (AngelNest)'),
     ],
 
 ];

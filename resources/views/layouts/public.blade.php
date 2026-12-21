@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>@yield('title') &middot; {{ config('app.name') }}</title>
+    <title>@yield('title') &middot; {{ $appName }}</title>
     @includeIf('layouts.favicon')
     <style>
         {{--
@@ -50,7 +50,7 @@
         <a class="brand" href="{{ config('app.public_url', 'https://littleangelsdc.com/') }}">
             {{-- The same mark as the sidebar and the printed sheets, at its real
                  2.33:1 so the header does not reflow when it loads. --}}
-            <img src="{{ asset('images/littleangel.jpeg') }}" alt="{{ config('app.name') }}" width="531" height="228">
+            <img src="{{ asset('images/littleangel.jpeg') }}" alt="{{ $companyName }}" width="531" height="228">
         </a>
     </header>
     <main>

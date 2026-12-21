@@ -50,6 +50,10 @@ Schedule::command('classrooms:sync')->dailyAt('00:05');
 // Friday keeps them on the check-in screen until Friday is over.
 Schedule::command('children:sync-enrollments')->dailyAt('00:10');
 
+// Booked days follow the days on each child's record (QA, Dec 2026); a day
+// changed by hand on the register is left as it is.
+Schedule::command('schedule:resync-registered-days')->dailyAt('00:15');
+
 // The closing-time safety net (HANDOFF §5.3.2): anyone still on the clock
 // when the centre closes is flagged for the office and taken out of their
 // room. A quarter past closing rather than on the hour, so the person who
@@ -60,6 +64,20 @@ Schedule::command('staff:close-day')->dailyAt(rescue(function () {
     return \Illuminate\Support\Carbon::createFromFormat('H:i', substr($closes, 0, 5))->addMinutes(15)->format('H:i');
 }, '18:15', false));
 
+// Temporary (10 Dec 2026): email the children still checked in at 6 PM.
+// Does nothing while NOT_CHECKED_OUT_ALERT_EMAIL is blank.
+Schedule::command('children:not-checked-out')->dailyAt((string) config('daycare.not_checked_out_alert.at', '18:00'));
+
 // The UPK-4 sheet to the school district (Phase 8.2). Runs every day at the
 // hour the office chose and decides for itself whether today is the day.
 Schedule::command('reports:upk-email')->dailyAt(rescue(fn () => (string) \App\Models\Setting::get('upk_email.time', '07:00'), '07:00', false));
+
+// The bell's morning notices (Dec 2026): children's birthdays for the office
+// and the child's room (Fridays cover the weekend), and what is on the
+// calendar today. The bell also writes them itself on the first page of the
+// day, so a host without the scheduler running still gets them.
+Schedule::command('notices:morning')->weekdays()->dailyAt('06:30');
+
+// Each family billing account's weekly charge (parent share or tuition).
+// Monday early, before the office opens; running again posts nothing twice.
+Schedule::command('billing:post-weekly-charges')->weeklyOn(1, '00:20');

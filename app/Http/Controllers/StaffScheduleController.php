@@ -176,6 +176,11 @@ class StaffScheduleController extends Controller
      */
     public function generate(Request $request)
     {
+        // The director's alone, like publishing: the button only shows to an
+        // admin, and the server says the same (QA, 17 Dec 2026 — a teacher
+        // or the Chores role could post it and rebuild everyone's week).
+        abort_unless($request->user()->isAdmin(), 403, 'Only the director can rebuild the schedule.');
+
         $weekStart = StaffScheduleWeek::startOf($request->input('week', now()->toDateString()));
 
         // Days already gone by are left as they are unless asked for (QA, 17 Nov 2026).

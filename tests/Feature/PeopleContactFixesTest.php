@@ -42,9 +42,10 @@ class PeopleContactFixesTest extends TestCase
 
         $this->assertSame('+17165550134', Person::sole()->cell);
 
-        // The same number typed another way is the same person, not a second one.
+        // The same number typed another way is the same person, not a second
+        // one — found and shown, never saved again (QA, 15 Dec 2026).
         $this->actingAs($this->admin)->postJson(route('people.store'), ['child_id' => $this->child->id, 'name' => 'Kate Cole', 'cell' => '1 (716) 555-0134'])
-            ->assertOk()->assertJsonPath('status', 'linked_existing');
+            ->assertStatus(409)->assertJsonPath('status', 'match')->assertJsonPath('match.already_linked', true);
         $this->assertSame(1, Person::count());
     }
 

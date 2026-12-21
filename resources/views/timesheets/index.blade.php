@@ -145,7 +145,7 @@
                     @php($staff = $line['user'])
                     <tr class="hover:bg-slate-50/80 dark:hover:bg-white/5">
                         <td class="sticky left-0 z-10 bg-white px-4 py-2.5 dark:bg-slate-900">
-                            <a href="{{ route('timesheets.edit', ['period' => $period, 'user' => $staff]) }}" class="font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-300">{{ $staff->name }}</a>
+                            <a href="{{ route('timesheets.edit', ['period' => $period, 'user' => $staff]) }}" class="font-semibold text-indigo-600 hover:text-indigo-800 dark:text-indigo-300">{{ $staff->distinctName() }}</a>
                             <span class="block text-[11px] text-slate-500">{{ $staff->employment ? $staff->employmentLabel() : '—' }}</span>
                         </td>
 

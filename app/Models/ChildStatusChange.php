@@ -70,7 +70,7 @@ class ChildStatusChange extends Model
     {
         return match (true) {
             $this->event === 'withdrawn', $this->event === 'cancelled', $this->to_status === 'Inactive' && $this->isStatusChange() => 'bad',
-            in_array($this->event, ['started', 'reenrolled', 'enrolled'], true), $this->isStatusChange() && $this->to_status === 'Active' => 'ok',
+            in_array($this->event, ['started', 'reenrolled', 'enrolled', 'withdrawal_cancelled'], true), $this->isStatusChange() && $this->to_status === 'Active' => 'ok',
             $this->event === 'subsidy' => 'dss',
             default => 'mut',
         };

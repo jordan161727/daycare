@@ -26,8 +26,14 @@
 @php($tabbed = ($tabbed ?? false) && ! $stepper)
 @php($extracted = $extracted ?? [])
 @php($fromDocument = fn ($field) => filled($extracted[$field] ?? null))
-@php($fieldClass = fn ($field) => 'cs-input'.($fromDocument($field) ? ' cs-from-doc' : ''))
+{{-- B-35 (Dec 2026): what the import looked for and the form did not say —
+     field => what the form said that could not be read, or null. Each is left
+     empty and marked, never filled with a default. --}}
+@php($notOnForm = $notOnForm ?? [])
+@php($missingOnForm = fn ($field) => array_key_exists($field, $notOnForm))
+@php($fieldClass = fn ($field) => 'cs-input'.($fromDocument($field) ? ' cs-from-doc' : '').($missingOnForm($field) ? ' cs-check-field' : ''))
 @php($documentBadge = '<span class="cs-badge">From form</span>')
+@php($checkNote = fn ($field) => $missingOnForm($field) ? '<span class="cs-check-note" data-not-on-form="'.e($field).'">'.(filled($notOnForm[$field]) ? 'The form says “'.e($notOnForm[$field]).'” — check this' : 'Not on the form — check this').'</span>' : '')
 {{-- Date casts hand back a Carbon, and echoing one gives "2022-01-10 00:00:00",
      which <input type="date"> rejects outright — the field renders blank and
      saving then wipes the value. Dates go in as Y-m-d. --}}
@@ -121,7 +127,13 @@
 {{-- A rejected field four steps back is invisible on a stepper, so the form
      opens on the step that holds the first error rather than on step 1. --}}
 @php($stepHasError = fn (array $fields) => collect($fields)->contains(fn ($field) => $errors->has($field)))
-@php($initialStep = collect($steps)->search(fn ($step) => $stepHasError($step['fields'])) ?: 0)
+{{-- Not ready to be Active (QA, 15 Dec 2026): the refusal's summary sits on
+     Status too, which is on Enrollment — so a missing guardian opened the
+     form on Enrollment, two tabs from the box to fill. The summary is set
+     aside when a missing field has a message of its own; it opens there. --}}
+@php($stepHasFieldError = fn (array $fields) => collect($fields)->contains(fn ($field) => $field !== 'status' && $errors->has($field)))
+@php($initialStep = ($errors->has('activation') ? collect($steps)->search(fn ($step) => $stepHasFieldError($step['fields'])) : false)
+    ?: (collect($steps)->search(fn ($step) => $stepHasError($step['fields'])) ?: 0))
 {{-- How much of a section is answered. A record half filled in looks exactly
      like a finished one until something counts it. --}}
 @php($filledCount = fn (array $fields) => collect($fields)->filter(fn ($field) => filled(old($field, $fieldValue($field))))->count())
@@ -147,6 +159,8 @@
 <form
     method="POST"
     action="{{ $action }}"
+    data-child-form
+    @if($draft ?? false) data-child-draft="children.create.draft.{{ auth()->id() }}" data-draft-sent-back="{{ $errors->any() ? '1' : '' }}" @endif
     enctype="multipart/form-data"
     class="cs-form @if($tabbed) ca @endif"
     @if($tabbed)
@@ -196,31 +210,16 @@
             this.dirty = @js($child === null && $errors->any()) || this.answers() !== this.openedAs;
         },
         {{-- The same child twice, caught as it is typed (QA, Nov 2026): once a
-             first name, a last name and a whole date of birth are in, the
-             children on file with them are fetched and named above the form,
-             with a way to each. Saving past them takes "Continue anyway"; the
-             server still refuses without it. --}}
+             first and a last name are in, the children on file with that
+             name are fetched and named above the form, with a way to each.
+             Since 16 Dec 2026 the name alone decides, and there is no way
+             past: two children never share a name. --}}
         dupUrl: @js(request()->user()?->isAdmin() ? route('children.duplicate-check') : null),
         dupExcept: @js($child?->getKey()),
         dupMatches: [],
         dupCount: 0,
         dupKey: '',
         dupTimer: null,
-        dupConfirmed: false,
-        dupBirth() {
-            const real = this.$el.querySelector('[name=birth_date]');
-            if (! real) return '';
-            {{-- The box being typed in is flatpickr's; the named input only
-                 takes the date once the box is left. --}}
-            const text = (real._flatpickr?.altInput ? real._flatpickr.altInput.value : real.value).trim();
-            let m, y, mo, d;
-            if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text))) [, mo, d, y] = m.map(Number);
-            else if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text))) [, y, mo, d] = m.map(Number);
-            else return '';
-            const date = new Date(y, mo - 1, d);
-            if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d) return '';
-            return String(mo).padStart(2, '0') + '/' + String(d).padStart(2, '0') + '/' + y;
-        },
         dupWatch() {
             if (! this.dupUrl) return;
             clearTimeout(this.dupTimer);
@@ -228,13 +227,12 @@
         },
         async dupCheck() {
             const value = (name) => (this.$el.querySelector('[name=' + name + ']')?.value || '').trim();
-            const first = value('first_name'), last = value('last_name'), born = this.dupBirth();
-            const key = [first.toLowerCase(), last.toLowerCase(), born].join('|');
+            const first = value('first_name'), last = value('last_name');
+            const key = [first.toLowerCase(), last.toLowerCase()].join('|');
             if (key === this.dupKey) return;
             this.dupKey = key;
-            this.dupConfirmed = false;
-            if (! first || ! last || ! born) { this.dupMatches = []; this.dupCount = 0; return; }
-            const query = new URLSearchParams({ first_name: first, last_name: last, birth_date: born });
+            if (! first || ! last) { this.dupMatches = []; this.dupCount = 0; return; }
+            const query = new URLSearchParams({ first_name: first, last_name: last });
             if (this.dupExcept) query.set('except', this.dupExcept);
             try {
                 const response = await fetch(this.dupUrl + '?' + query, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
@@ -249,12 +247,12 @@
             const match = this.dupMatches[0];
             if (! match) return '';
             const more = this.dupCount - 1;
-            return 'A child named ' + match.name + (match.born ? ' born ' + match.born : '') + ' already exists (LAN ' + match.lan + ')' + (more > 0 ? ' and ' + more + ' more' : '') + '.';
+            return 'A child named ' + match.name + (match.born ? ' born ' + match.born : '') + ' is already on file (LAN ' + match.lan + ')' + (more > 0 ? ' and ' + more + ' more' : '') + '. Two children can’t share a name — open that record, or add a middle name or initial if this is another child.';
         },
         holdForDuplicate(event) {
-            if (! this.dupMatches.length || this.dupConfirmed || event.submitter?.name === 'confirm_duplicate') return false;
+            if (! this.dupMatches.length) return false;
             event.preventDefault();
-            this.$nextTick(() => { this.$refs.dupWarning?.scrollIntoView({ block: 'center', behavior: 'smooth' }); this.$refs.dupConfirm?.focus() });
+            this.$nextTick(() => { this.$refs.dupWarning?.scrollIntoView({ block: 'center', behavior: 'smooth' }); this.$refs.dupWarning?.querySelector('a')?.focus() });
             return true;
         },
     }"
@@ -263,11 +261,13 @@
     {{-- Cancel is a choice to leave: it is never held by the prompt. --}}
     @click="if ($event.target.closest('[data-cancel-form]')) { dirty = false; guardUnsaved = false }"
     data-unsaved-guard
+    {{-- Unsaved answers: live sync shows its bar rather than reloading the page under them. --}}
+    :data-live-sync-busy="dirty ? '' : null"
     {{-- The dialog opens the moment a different status is picked, with Save on
          it, so the change is made and saved from where the hand already is
          rather than from the top of the page. The submit guard is the second
          lock: nothing with a changed status posts without the word. --}}
-    x-init="$watch('status', value => { if (originalStatus !== null && value !== originalStatus && ! statusConfirmed) { confirmingStatus = true; $nextTick(() => $refs.statusConfirm?.focus()) } }); if (guardUnsaved) { setTimeout(() => { openedAs = answers() }, 0); window.addEventListener('beforeunload', e => { if (guardUnsaved && dirty) { e.preventDefault(); e.returnValue = ''; } }) }"
+    x-init="$watch('status', value => { if (originalStatus !== null && value !== originalStatus && ! statusConfirmed) { confirmingStatus = true; $nextTick(() => $refs.statusConfirm?.focus()) } }); if (guardUnsaved) { setTimeout(() => { openedAs = answers() }, 0); window.addEventListener('beforeunload', e => { if (guardUnsaved && dirty && ! window.leaveGuard?.isLeaving?.()) { e.preventDefault(); e.returnValue = ''; } }) }"
     @submit="if (holdForDuplicate($event)) {} else if (@js($tabbed) && (! firstName.trim() || ! lastName.trim())) { $event.preventDefault(); nameMissing = true; go(0); $nextTick(() => (firstName.trim() ? $refs.lastName : $refs.firstName)?.focus()) } else if (originalStatus !== null && status !== originalStatus && ! statusConfirmed) { $event.preventDefault(); confirmingStatus = true; $nextTick(() => $refs.statusConfirm?.focus()) }; if (! $event.defaultPrevented) dirty = false"
     @keydown.escape.window="if (confirmingStatus) { confirmingStatus = false; status = originalStatus }"
 >
@@ -278,27 +278,23 @@
     @isset($importToken)<input type="hidden" name="import_token" value="{{ $importToken }}">@endisset
 
     @if($errors->has('duplicate'))
-        {{-- The same child twice, held back by name and birthday: the record
-             it matches, a way to it, and the one way past — saying this is a
-             different child, which posts the form again with the word. --}}
+        {{-- The same name twice, held back: the record it matches and a way to it. No way past (16 Dec 2026). --}}
         @php($duplicateOf = session('duplicate_of') ? \App\Models\Child::find(session('duplicate_of')) : null)
         <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100" role="alert" data-duplicate>
-            <p class="font-semibold">Possible duplicate</p>
+            <p class="font-semibold">Already on file</p>
             <p class="mt-1">{{ $errors->first('duplicate') }}</p>
             <div class="mt-2 flex flex-wrap items-center gap-3">
                 @if($duplicateOf)
                     <a href="{{ route('children.show', $duplicateOf) }}" class="font-semibold underline" data-duplicate-open>Open LAN {{ $duplicateOf->lan }}</a>
                 @endif
-                <button type="submit" name="confirm_duplicate" value="1" class="rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 dark:bg-transparent dark:text-amber-100" data-duplicate-confirm>Continue anyway — this is a different child</button>
             </div>
         </div>
     @endif
 
     {{-- The live check's warning (see dupCheck above): the same look as the
-         banner a refused save shows. Ticking the box sends confirm_duplicate
-         with the save. --}}
+         banner a refused save shows. The save is held while it shows. --}}
     <div x-ref="dupWarning" x-show="dupMatches.length" x-cloak class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100" role="alert" data-duplicate-live>
-        <p class="font-semibold">Possible duplicate</p>
+        <p class="font-semibold">Already on file</p>
         <p class="mt-1" x-text="dupSentence()" data-duplicate-live-text></p>
         <ul class="mt-1 space-y-0.5" x-show="dupMatches.length">
             <template x-for="match in dupMatches" :key="match.id">
@@ -308,10 +304,6 @@
                 </li>
             </template>
         </ul>
-        <label class="mt-2 flex items-center gap-2 font-semibold">
-            <input type="checkbox" name="confirm_duplicate" value="1" x-ref="dupConfirm" x-model="dupConfirmed" :disabled="! dupMatches.length" data-duplicate-live-confirm>
-            Continue anyway — this is a different child
-        </label>
     </div>
 
     @if($errors->has('activation'))
@@ -432,7 +424,7 @@
                                  opens the picker, and the chosen photo shows in it
                                  at once, so the wrong one is caught here. --}}
                             <label class="ca-photo" x-data="{ preview: null }">
-                                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" class="sr-only"
+                                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" class="sr-only"
                                        @change="preview = $event.target.files[0] ? URL.createObjectURL($event.target.files[0]) : null">
                                 <img x-show="preview" x-cloak :src="preview" alt="Chosen photo">
                                 <span x-show="! preview" class="ca-photo-add" aria-hidden="true">＋</span>
@@ -472,9 +464,10 @@
                                 <span id="age-preview" class="cs-help">The age on the roster follows this date.</span>
                             </label>
                             <label>
-                                <span class="cs-label">Girl or boy</span>
-                                <select name="gender" class="cs-input"><option value="">Not recorded</option>@foreach(\App\Models\Child::GENDERS as $gender)<option value="{{ $gender }}" @selected(old('gender') === $gender)>{{ $gender }}</option>@endforeach</select>
+                                <span class="cs-label">Girl or boy{!! $fromDocument('gender') ? $documentBadge : '' !!}</span>
+                                <select name="gender" class="{{ $fieldClass('gender') }}"><option value="">Not recorded</option>@foreach(\App\Models\Child::GENDERS as $gender)<option value="{{ $gender }}" @selected(old('gender', $extracted['gender'] ?? null) === $gender)>{{ $gender }}</option>@endforeach</select>
                                 <x-input-error :messages="$errors->get('gender')" />
+                                {!! $checkNote('gender') !!}
                             </label>
                             <label class="cs-wide">
                                 <span class="cs-label">Description</span>
@@ -555,7 +548,7 @@
                             </div>
                             <div class="min-w-0 flex-1">
                                 <span class="cs-label">Photo</span>
-                                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"
+                                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment"
                                     @change="preview = $event.target.files[0] ? URL.createObjectURL($event.target.files[0]) : null; cleared = false"
                                     class="cs-input cursor-pointer py-1 file:mr-3 file:h-full file:cursor-pointer file:rounded-md file:border-0 file:bg-black/5 file:px-2 file:text-[11px] file:font-semibold">
                                 <x-input-error :messages="$errors->get('photo')" />
@@ -627,9 +620,10 @@
                                  exactly why it is asked rather than guessed: a name
                                  does not say, in any language. --}}
                             <label>
-                                <span class="cs-label">Girl or boy</span>
-                                <select name="gender" class="cs-input"><option value="">Not recorded</option>@foreach(\App\Models\Child::GENDERS as $gender)<option value="{{ $gender }}" @selected(old('gender', $child?->gender) === $gender)>{{ $gender }}</option>@endforeach</select>
+                                <span class="cs-label">Girl or boy{!! $fromDocument('gender') ? $documentBadge : '' !!}</span>
+                                <select name="gender" class="{{ $fieldClass('gender') }}"><option value="">Not recorded</option>@foreach(\App\Models\Child::GENDERS as $gender)<option value="{{ $gender }}" @selected(old('gender', $child?->gender ?? ($extracted['gender'] ?? null)) === $gender)>{{ $gender }}</option>@endforeach</select>
                                 <x-input-error :messages="$errors->get('gender')" />
+                                {!! $checkNote('gender') !!}
                                 <span class="cs-help">Used for the drawn face shown until a photo is uploaded. Leave it blank and the face stays neutral.</span>
                             </label>
                             <label>
@@ -824,6 +818,7 @@
                                                 <input id="{{ $field }}" type="text" name="{{ $field }}" value="{{ $current }}" class="{{ $fieldClass($field) }}" @if($field === 'nickname') placeholder="Leave blank if none" @endif>
                                             @endif
                                             <x-input-error :messages="$errors->get($field)" />
+                                            {!! $checkNote($field) !!}
                                         </label>
                                     @endforeach
                                 </div>
@@ -1029,3 +1024,27 @@
         @include('children.partials.people-script')
     @endif
 </form>
+{{-- iPhone and iPad never show beforeunload: leaving through a link or Back asks in the app's own dialog (QA, 16 Dec 2026). --}}
+<x-leave-guard />
+<script>
+    (() => {
+        const form = document.querySelector('form[data-child-form]');
+        if (! form || ! window.leaveGuard) return;
+        window.leaveGuard.add(
+            () => { const d = window.Alpine?.$data?.(form); return !! (d && d.guardUnsaved && d.dirty); },
+            // Leave anyway: the typing is kept as the draft, then nothing holds the page.
+            () => { window.childDraft?.save?.(); const d = window.Alpine?.$data?.(form); if (d) { d.dirty = false; d.guardUnsaved = false; } },
+        );
+        // Back to this page from the iPad's back-forward cache: guard it again
+        // from the next keystroke (QA B-22).
+        window.addEventListener('pageshow', (e) => { if (! e.persisted) return; const d = window.Alpine?.$data?.(form); if (d) { d.guardUnsaved = @js($child === null); d.dirty = false; } });
+    })();
+</script>
+@if($draft ?? false)
+    {{-- The Add child draft, kept on this device as it is typed (QA, 16 Dec
+         2026): an iPad that drops the page — Back, a crash, a closed tab —
+         gets the answers back. Text answers only: never the photo, files or
+         the form's hidden keys. One draft per signed-in person, kept 7 days,
+         cleared once the child is saved. --}}
+    @include('children.partials.draft-script')
+@endif

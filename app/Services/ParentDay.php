@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\Attendance;
-use App\Models\AttendanceComment;
+use App\Models\CalendarEvent;
 use App\Models\Child;
 use App\Models\ChildAttendancePunch;
 use App\Models\ChildPerson;
@@ -84,7 +84,9 @@ class ParentDay
             // Not recorded at the centre yet: null, not a row of zeros.
             'totals' => null,
             'entries' => $entries->sortBy('time')->values()->all(),
-            'note' => $this->note($child, $date),
+            // The register's comments are staff only (18 Dec 2026): families are
+            // messaged from Messages. The key stays so the app keeps reading it.
+            'note' => null,
         ];
     }
 
@@ -105,31 +107,6 @@ class ParentDay
             'type' => 'health',
             'title' => $direction === HealthAudit::OUT ? 'Health check at pick-up' : 'Health check at drop-off',
             'detail' => $label.($note ? ' — '.$note : ''),
-        ];
-    }
-
-    /**
-     * The register's comment for the day — "what the next teacher, or the parent at pick-up,
-     * should know" (AttendanceComment). The newest one, if a child had more than one session.
-     */
-    private function note(Child $child, string $date): ?array
-    {
-        $comment = AttendanceComment::where('child_id', $child->id)
-            ->where('date', $date)
-            ->with('author')
-            ->latest('created_at')->latest('id')
-            ->first();
-
-        if (! $comment) {
-            return null;
-        }
-
-        return [
-            'author' => $comment->author?->name ? Str::before($comment->author->name, ' ') : null,
-            'body' => $comment->body,
-            'tag' => $comment->tag?->label(),
-            'time' => $this->iso($comment->created_at),
-            'edited' => $comment->edited_at !== null,
         ];
     }
 
@@ -242,22 +219,48 @@ class ParentDay
      * --------------------------------------------------------------- */
 
     /** The days the centre is closed. There is no events table yet; when there is, its rows join these. */
-    public function events(string $month): array
+    public function events(string $month, ?Person $person = null): array
     {
         $start = Carbon::createFromFormat('Y-m-d', $month.'-01', config('app.timezone'))->startOfDay();
+        $end = $start->copy()->endOfMonth();
 
-        $events = ClosureDay::betweenDates($start, $start->copy()->endOfMonth())
+        $closed = ClosureDay::betweenDates($start, $end)
             ->orderBy('closed_on')
             ->get()
             ->map(fn (ClosureDay $d) => [
                 'id' => $d->id,
                 'date' => $d->closed_on->toDateString(),
+                'end_date' => null,
                 'kind' => 'closed',
                 'title' => $d->label(),
                 'detail' => null,
-            ])->values()->all();
+                'start_time' => null,
+                'end_time' => null,
+                'rooms' => null,
+            ]);
 
-        return ['month' => $month, 'events' => $events];
+        // Events and early closes from the Calendar page (Dec 2026): the whole
+        // centre's, and those for a room one of this parent's children is in.
+        $rooms = $person ? $this->portal->children($person)->pluck('classroom')->filter()->unique()->values()->all() : [];
+        $events = CalendarEvent::betweenDates($start, $end)
+            ->orderBy('starts_on')->orderBy('start_time')
+            ->get()
+            ->filter(fn (CalendarEvent $e) => $person === null || $e->concernsAny($rooms))
+            ->map(fn (CalendarEvent $e) => [
+                'id' => $e->id,
+                'date' => $e->starts_on->toDateString(),
+                'end_date' => $e->ends_on?->toDateString(),
+                'kind' => $e->kind,
+                'title' => $e->title,
+                'detail' => $e->detail,
+                'start_time' => $e->start_time,
+                'end_time' => $e->end_time,
+                'rooms' => $e->rooms,
+            ]);
+
+        $all = $closed->concat($events)->sortBy(fn ($e) => $e['date'].' '.($e['start_time'] ?? ''))->values()->all();
+
+        return ['month' => $month, 'events' => $all];
     }
 
     /* ---------------------------------------------------------------
@@ -335,7 +338,7 @@ class ParentDay
         return [
             'code' => null,
             'expires_at' => null,
-            'code_hint' => 'Use your own door PIN at the front-desk kiosk. Ask the office if you need one.',
+            'code_hint' => 'Use your own door PIN at the front door kiosk. Ask the office if you need one.',
             'people' => $people->all(),
             'today_person_id' => $plan ? ($plan->person_id ?? 0) : null,
         ];

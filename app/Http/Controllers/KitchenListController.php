@@ -18,13 +18,25 @@ use App\Services\ClassroomAssignment;
  */
 class KitchenListController extends Controller
 {
-    public function index()
+    /**
+     * Today's children with an alert, by room: the Kitchen page's allergy
+     * list (KitchenController). Kitchen and Director read every room; a
+     * teacher, their own.
+     *
+     * @return array{rooms: \Illuminate\Support\Collection, severe: int, total: int}
+     */
+    public static function allergies(\App\Models\User $user): array
     {
-        $user = request()->user();
         $today = today()->toDateString();
         $rank = ['severe' => 0, 'moderate' => 1, 'mild' => 2];
 
-        $rows = Child::visibleTo($user)
+        // A Kitchen login cooks for every room and holds none of its own, so
+        // it reads the whole centre's list; anybody else, their own rooms.
+        $children = in_array(\App\Services\StaffRoles::current($user), ['kitchen', 'director'], true)
+            ? Child::query()
+            : Child::visibleTo($user);
+
+        $rows = $children
             ->where('status', 'Active')
             ->orderBy('last_name')->orderBy('first_name')
             ->get()
@@ -40,10 +52,10 @@ class KitchenListController extends Controller
 
         $rooms = $rows->groupBy(fn (array $row) => $row['child']->classroom ?: 'Unassigned');
 
-        return view('kitchen.index', [
+        return [
             'rooms' => ClassroomAssignment::inOrder($rooms->keys())->mapWithKeys(fn ($room) => [$room => $rooms[$room]]),
             'severe' => $rows->filter(fn (array $row) => $row['alerts']->contains('severity', 'severe'))->count(),
             'total' => $rows->count(),
-        ]);
+        ];
     }
 }

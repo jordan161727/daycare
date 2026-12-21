@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Attendance;
-use App\Models\AttendanceComment;
 use App\Models\ChildPerson;
 use App\Models\HealthAudit;
 use App\Models\ParentNotificationPref;
@@ -14,9 +13,9 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Tells a child's parents, by push to the app, what staff noted on the
- * register (17 Nov 2026): the day's comment, and a drop-off or pick-up health
- * check that found something. The same people the app shows that child to
+ * Tells a child's parents, by push to the app, about a drop-off or pick-up
+ * health check that found something (17 Nov 2026). The register's comments
+ * are staff only since 18 Dec 2026: messaging is the Messages tab's job. The same people the app shows that child to
  * (ParentPortal: Texts ticked, no restriction, child Active or Pending), less
  * anyone who switched "Daily report" notifications off.
  *
@@ -26,21 +25,6 @@ use Throwable;
 class ParentAlerts
 {
     public function __construct(private ParentPush $push) {}
-
-    /** A comment was written, or its words changed. */
-    public function comment(AttendanceComment $comment, bool $edited = false): void
-    {
-        $this->safely(function () use ($comment, $edited) {
-            $child = $comment->child()->first();
-            if (! $child) {
-                return;
-            }
-            $title = $child->first_name.' · '.($child->classroom ?: 'Little Angels');
-            $body = ($edited ? 'Note updated: ' : 'Note from the room: ').Str::limit((string) $comment->body, 140);
-
-            $this->send($comment->child_id, $title, $body, $this->dayOf($comment->date));
-        });
-    }
 
     /** A health check was recorded. Only a symptom (anything but Normal) is worth a push. */
     public function health(Attendance $attendance, string $direction, ?int $code, ?string $note): void
@@ -65,11 +49,10 @@ class ParentAlerts
     /** The parents the app shows this child to, who want daily-report pushes. @return list<int> */
     public function familyOf(int $childId): array
     {
-        $ids = ChildPerson::where('child_id', $childId)
-            ->where('gets_texts', true)
-            ->where(fn ($w) => $w->whereNull('restriction')->orWhere('restriction', ''))
-            ->whereHas('child', fn ($c) => $c->whereIn('status', ParentPortal::CHILD_STATUSES))
-            ->pluck('person_id')->unique()->values()->all();
+        // Only the child's App parent uses the app (24 Nov 2026).
+        $onRoll = \App\Models\Child::whereKey($childId)->whereIn('status', ParentPortal::CHILD_STATUSES)->exists();
+        $appParent = $onRoll ? AppParent::of(ChildPerson::where('child_id', $childId)->get())['link']?->person_id : null;
+        $ids = $appParent ? [$appParent] : [];
 
         return ParentNotificationPref::wanting($ids, 'daily');
     }

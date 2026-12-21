@@ -2,7 +2,7 @@
 {{-- The page header the current pages draw (Staff, Reports, Messages): a small
      uppercase eyebrow, a 28px title and one muted line under it. In Tailwind
      here, for pages that do not load the Children mock style. x-page-header
-     is the older, smaller one with the "Daycare Management" eyebrow (QA,
+     is the older, smaller one with the app's name as its eyebrow (QA,
      17 Nov 2026: Holidays, Import children and Profile moved to this). --}}
 <header {{ $attributes->merge(['class' => 'flex flex-wrap items-end justify-between gap-4']) }}>
     <div class="flex min-w-0 flex-col gap-1">

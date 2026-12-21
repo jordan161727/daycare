@@ -82,7 +82,7 @@ class StaffPresence
         if ($clock === TimeClock::BREAK || $clock === TimeClock::LUNCH) {
             $last = $this->lastRoomBeforeBreak($user);
 
-            return $this->shape(self::ON_BREAK, null, $last?->classroom, $last !== null && $last->isOffice(), $this->breakStartedAt($user, $today));
+            return $this->shape(self::ON_BREAK, null, $last?->classroom, $last !== null && $last->isOffice(), $this->breakStartedAt($user, $today), lastArea: $last?->area);
         }
 
         $open = $this->openCheckin($user);
@@ -94,12 +94,15 @@ class StaffPresence
             return $this->shape(self::NO_ROOM, placed: false);
         }
 
-        return $this->shape($open->isOffice() ? self::NO_ROOM : self::IN_ROOM, $open->classroom, since: $open->started_at, placed: true);
+        return $this->shape($open->isOffice() ? self::NO_ROOM : self::IN_ROOM, $open->classroom, since: $open->started_at, placed: true, area: $open->classroom === null ? $open->area : null);
     }
 
-    private function shape(string $state, ?string $room = null, ?string $lastRoom = null, bool $lastWasOffice = false, ?Carbon $since = null, bool $placed = false): array
+    private function shape(string $state, ?string $room = null, ?string $lastRoom = null, bool $lastWasOffice = false, ?Carbon $since = null, bool $placed = false, ?string $area = null, ?string $lastArea = null): array
     {
         return [
+            // kitchen|chores|admin when out of the rooms there (22 Dec 2026).
+            'area' => $area,
+            'last_area' => $lastArea,
             'state' => $state,
             'room' => $room,
             'last_room' => $lastRoom,
@@ -116,11 +119,11 @@ class StaffPresence
 
         return match ($status['state']) {
             self::OFF => 'Not on the clock today.',
-            self::ON_BREAK => 'On break since '.$fmt($status['since']).' ('.$this->minutesSince($status['since']).' min) · was in '.($status['last_room'] ?? 'the office'),
+            self::ON_BREAK => 'On break since '.$fmt($status['since']).' ('.$this->minutesSince($status['since']).' min) · was in '.($status['last_room'] ?? self::areaLabel($status['last_area'] ?? null) ?? 'the office'),
             // The current stretch, not the morning's: somebody who clocked
             // out at lunch and in again at two is on the clock since two.
             default => 'On the clock since '.($this->latestInAt($user)?->format('g:i A') ?? '—')
-                .' · '.($status['room'] !== null ? 'in '.$status['room'] : 'office / no room'),
+                .' · '.($status['room'] !== null ? 'in '.$status['room'] : (self::areaLabel($status['area'] ?? null) !== null ? 'in '.self::areaLabel($status['area']) : 'office / no room')),
         };
     }
 
@@ -188,13 +191,15 @@ class StaffPresence
      * Whatever they were in closes first as a move, so there is never more
      * than one open row per person — the invariant the ratios count on.
      */
-    public function checkIn(User $user, ?string $room, string $via, ?StaffDevice $device = null): StaffRoomCheckin
+    public function checkIn(User $user, ?string $room, string $via, ?StaffDevice $device = null, ?string $area = null): StaffRoomCheckin
     {
         $this->closeAllOpen($user, StaffRoomCheckin::ENDED_MOVE, $device);
 
         return StaffRoomCheckin::create([
             'user_id' => $user->id,
             'classroom' => $room,
+            // Kitchen, Chores or Admin: only with no classroom, so never in a ratio.
+            'area' => $room === null && isset(StaffRoomCheckin::AREAS[$area]) ? $area : null,
             'started_at' => now(),
             'started_via' => $via,
             'started_device_id' => $device?->id,
@@ -256,6 +261,41 @@ class StaffPresence
             ->filter(fn (StaffRoomCheckin $row) => $row->user !== null
                 && $this->clock->state($row->user, $today) === TimeClock::WORKING)
             ->values();
+    }
+
+    /**
+     * Everyone working in Kitchen, Chores or Admin right now (22 Dec 2026):
+     * the same rule as teachersIn() — an open check-in from today, held by
+     * somebody on the clock.
+     */
+    public function staffInArea(string $area): Collection
+    {
+        $today = today()->toDateString();
+
+        return StaffRoomCheckin::open()->whereNull('classroom')->where('area', $area)
+            ->where('started_at', '>=', today())
+            ->with('user')->orderBy('started_at')->get()
+            ->filter(fn (StaffRoomCheckin $row) => $row->user !== null
+                && $this->clock->state($row->user, $today) === TimeClock::WORKING)
+            ->values();
+    }
+
+    /** "Kitchen" for 'kitchen'; null for none. */
+    public static function areaLabel(?string $area): ?string
+    {
+        return StaffRoomCheckin::AREAS[$area] ?? null;
+    }
+
+    /**
+     * The places outside the rooms one person may pick at a room tablet:
+     * Kitchen and Chores for anybody, Admin for an administrator account
+     * only (Jordan, 22 Dec 2026).
+     *
+     * @return list<string>
+     */
+    public function areasFor(User $user): array
+    {
+        return array_values(array_filter(array_keys(StaffRoomCheckin::AREAS), fn (string $area) => $area !== 'admin' || $user->isAdminAccount()));
     }
 
     /**

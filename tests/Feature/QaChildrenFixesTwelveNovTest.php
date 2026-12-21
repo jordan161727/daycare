@@ -155,12 +155,12 @@ class QaChildrenFixesTwelveNovTest extends TestCase
         Setting::put(User::NAME_FORMAT_SETTING, 'first_last');
         $this->actingAs($this->admin)->get(route('children.index'))->assertSee('>Ada Lovelace<', false)->assertDontSee('Lovelace, Ada');
         $this->actingAs($this->admin)->get(route('children.index', ['status' => 'Inactive']))->assertSee('>Gone Away<', false);
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('font-weight: 700;">Ada Lovelace', false);
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('<h1>Ada Lovelace', false);
 
         Setting::put(User::NAME_FORMAT_SETTING, 'last_first');
         $this->actingAs($this->admin)->get(route('children.index'))->assertSee('>Lovelace, Ada<', false);
         $this->actingAs($this->admin)->get(route('children.index', ['status' => 'Inactive']))->assertSee('>Away, Gone<', false);
-        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('font-weight: 700;">Lovelace, Ada', false);
+        $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('<h1>Lovelace, Ada', false);
     }
 
     /* ---- #38 and #37: pickers that start blank ---- */

@@ -36,9 +36,16 @@ class StaffRoomCheckin extends Model
     public const ENDED_CLOSING = 'closing';
 
     protected $fillable = [
-        'user_id', 'classroom', 'started_at', 'ended_at', 'started_via',
+        'user_id', 'classroom', 'area', 'started_at', 'ended_at', 'started_via',
         'ended_reason', 'started_device_id', 'ended_device_id',
     ];
+
+    /**
+     * Places outside the classrooms (Jordan, 22 Dec 2026), on a check-in with
+     * no classroom: never counted in a ratio, counted on the floor plan.
+     * Admin is for administrator accounts only.
+     */
+    public const AREAS = ['kitchen' => 'Kitchen', 'chores' => 'Chores', 'admin' => 'Admin'];
 
     protected $casts = [
         'started_at' => 'datetime',
@@ -72,10 +79,10 @@ class StaffRoomCheckin extends Model
         return $this->classroom === null;
     }
 
-    /** "PreK", or "the office" — the words every sentence about it uses. */
+    /** "PreK", "Kitchen", or "the office" — the words every sentence about it uses. */
     public function placeName(): string
     {
-        return $this->classroom ?? 'the office';
+        return $this->classroom ?? (self::AREAS[$this->area] ?? 'the office');
     }
 
     /** Close it, saying why and at which screen. */

@@ -45,7 +45,7 @@ class ParentDayController extends Controller
     {
         $data = $request->validate(['month' => ['nullable', 'date_format:Y-m']]);
 
-        return response()->json($this->day->events($data['month'] ?? substr($this->day->today(), 0, 7)));
+        return response()->json($this->day->events($data['month'] ?? substr($this->day->today(), 0, 7), $request->user()));
     }
 
     public function absence(Request $request): JsonResponse

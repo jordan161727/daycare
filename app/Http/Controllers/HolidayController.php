@@ -219,6 +219,9 @@ class HolidayController extends Controller
                 : 'Nothing was closed. Those days are in weeks that have already ended and can no longer be edited.');
         }
 
+        // The bell, for every member of staff but whoever closed it (Dec 2026).
+        app(\App\Services\StaffNotices::class)->centreClosed($closed, $reason, $request->user());
+
         $message = count($closed) === 1
             ? Carbon::parse($closed[0])->format('l, j F Y').' is now closed.'
             : count($closed).' days closed, '.Carbon::parse($closed[0])->format('j M').' – '.Carbon::parse(end($closed))->format('j M Y').'.';
@@ -243,7 +246,7 @@ class HolidayController extends Controller
             $message .= ' '.count($frozen).' day(s) were skipped — their week has already ended.';
         }
 
-        return redirect()->route('holidays.index')->with($frozen === [] ? 'success' : 'warning', $message);
+        return $this->home()->with($frozen === [] ? 'success' : 'warning', $message);
     }
 
     /**
@@ -259,7 +262,7 @@ class HolidayController extends Controller
         $expected = $holiday->clearedCount();
 
         if ($this->weeks->isFrozen(ScheduleWeek::startOf($date))) {
-            return redirect()->route('holidays.index')
+            return $this->home()
                 ->with('warning', 'That week has ended — '.$holiday->closed_on->format('j F Y').' stays as it was recorded.');
         }
 
@@ -295,7 +298,7 @@ class HolidayController extends Controller
             $message .= ' Nothing was scheduled on it — no children and no staff — so the day is open and empty.';
         }
 
-        return redirect()->route('holidays.index')->with('success', $message);
+        return $this->home()->with('success', $message);
     }
 
     /**
@@ -342,7 +345,7 @@ class HolidayController extends Controller
             $message .= ' '.$result['cleared'].' scheduled day(s) were cleared from the attendance board.';
         }
 
-        return redirect()->route('holidays.index')->with('success', $message);
+        return $this->home()->with('success', $message);
     }
 
 
@@ -365,7 +368,7 @@ class HolidayController extends Controller
         $reason = filled($data['reason'] ?? null) ? trim($data['reason']) : null;
 
         if ($this->weeks->isFrozen(ScheduleWeek::startOf($from))) {
-            return redirect()->route('holidays.index')
+            return $this->home()
                 ->with('warning', 'That week has ended — '.$holiday->closed_on->format('j F Y').' stays as it was recorded.');
         }
 
@@ -374,7 +377,7 @@ class HolidayController extends Controller
         if ($from === $to) {
             $holiday->forceFill(['reason' => $reason])->save();
 
-            return redirect()->route('holidays.index')
+            return $this->home()
                 ->with('success', $holiday->closed_on->format('l, j F Y').' is now "'.$holiday->label().'".');
         }
 
@@ -399,7 +402,7 @@ class HolidayController extends Controller
             $message .= ' '.$cleared.' were cleared on the new date.';
         }
 
-        return redirect()->route('holidays.index')->with('success', $message);
+        return $this->home()->with('success', $message);
     }
 
     /**
@@ -428,7 +431,7 @@ class HolidayController extends Controller
         if (! $fixed) {
             $renamed = $this->calendar->rename($rule, $reason);
 
-            return redirect()->route('holidays.index')->with('success',
+            return $this->home()->with('success',
                 'Renamed to "'.$reason.'". '.$renamed.' upcoming closed day(s) now read it.');
         }
 
@@ -451,7 +454,7 @@ class HolidayController extends Controller
         if (! $moved) {
             $renamed = $this->calendar->rename($rule, $reason);
 
-            return redirect()->route('holidays.index')->with('success',
+            return $this->home()->with('success',
                 'Renamed to "'.$reason.'". '.$renamed.' upcoming closed day(s) now read it.');
         }
 
@@ -466,7 +469,7 @@ class HolidayController extends Controller
             $message .= ' '.$result['cleared'].' scheduled day(s) were cleared.';
         }
 
-        return redirect()->route('holidays.index')->with('success', $message);
+        return $this->home()->with('success', $message);
     }
 
     /** Stop a holiday recurring. Days already past are left as the record they are. */
@@ -475,11 +478,22 @@ class HolidayController extends Controller
         $reason = $rule->reason;
         $removed = $this->calendar->forget($rule);
 
-        return redirect()->route('holidays.index')->with('success',
+        return $this->home()->with('success',
             $reason.' is no longer an annual holiday. '
             .($removed > 0
                 ? $removed.' upcoming closed day(s) were reopened; any ticks they cleared are back.'
                 : 'No upcoming closed days needed removing.')
             .' Days already past are left as they were recorded.');
+    }
+
+    /**
+     * Where to go after a change: back to the Calendar page when it was made
+     * there (it posts return=calendar and the month), else this page.
+     */
+    private function home()
+    {
+        return request('return') === 'calendar'
+            ? redirect()->route('calendar.index', array_filter(['month' => preg_match('/^\d{4}-\d{2}$/', (string) request('month')) ? request('month') : null]))
+            : redirect()->route('holidays.index');
     }
 }

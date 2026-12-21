@@ -44,6 +44,20 @@ class CentreSettings
         return (int) Setting::get("rooms.$room.capacity", config("daycare.capacity.$room", 0));
     }
 
+    /** New York's children per adult for the room's ages (config daycare.ny_ratio); 0 when none is set. */
+    public function nyRatio(string $room): int
+    {
+        return (int) config("daycare.ny_ratio.$room", 0);
+    }
+
+    /** "Looser than New York's 1:5 for these ages", or null. */
+    public function ratioWarning(string $room): ?string
+    {
+        $ny = $this->nyRatio($room);
+
+        return $ny > 0 && $this->ratio($room) > $ny ? "Looser than New York's 1:{$ny} for these ages" : null;
+    }
+
     public function nyMaxGroup(string $room): int
     {
         return (int) config("daycare.ny_max_group.$room", 0);
@@ -198,6 +212,8 @@ class CentreSettings
                 'enrolled' => $today[$room]['enrolled'] ?? 0,
                 'expected' => $today[$room]['expected'] ?? 0,
                 'ny_max' => $max,
+                'ny_ratio' => $this->nyRatio($room),
+                'ratio_warning' => $this->ratioWarning($room),
                 'opens_at' => $schedule ? substr((string) $schedule->opens_at, 0, 5) : null,
                 'closes_at' => $schedule ? substr((string) $schedule->closes_at, 0, 5) : null,
                 'check' => $check,
@@ -269,6 +285,26 @@ class CentreSettings
             ->orderBy('lan')
             ->get()
             ->map(fn ($child) => ['child' => $child, 'text' => \App\Models\Child::hoursOutsideOpening($child->drop_off_time, $child->pick_up_time, $child->classroom)])
+            ->filter(fn ($row) => $row['text'] !== null)
+            ->values();
+    }
+
+    /**
+     * Children on the roll whose days and times add up to more than 2 h a
+     * week away from the hours agreed (Child::hoursGap; QA B-10: Ava Cruz,
+     * 45 h agreed against 28.5 h scheduled). "Hours not agreed" — no days or
+     * no times — is a different check and is not changed. Listed only.
+     *
+     * @return \Illuminate\Support\Collection<int, array{child: \App\Models\Child, text: string}>
+     */
+    public function childrenHoursGap(): \Illuminate\Support\Collection
+    {
+        return \App\Models\Child::query()
+            ->whereIn('status', ['Active', 'Pending'])
+            ->where('expected_hours_per_week', '>', 0)
+            ->orderBy('lan')
+            ->get()
+            ->map(fn ($child) => ['child' => $child, 'text' => $child->hoursGap()])
             ->filter(fn ($row) => $row['text'] !== null)
             ->values();
     }

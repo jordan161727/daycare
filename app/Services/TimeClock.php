@@ -349,6 +349,9 @@ class TimeClock
         $lastOut = null;
         $problems = [];
         $broken = false;
+        // Each stretch on the clock as [in, out] in minutes, out null while
+        // still open — what the timesheet export lists (B-32).
+        $sessions = [];
 
         foreach ($punches as $punch) {
             $at = $punch->minutes();
@@ -366,6 +369,7 @@ class TimeClock
                     $state = self::WORKING;
                     $since = $at;
                     $firstIn ??= $at;
+                    $sessions[] = [$at, null];
 
                     break;
 
@@ -379,6 +383,9 @@ class TimeClock
 
                     $worked += max(0, $at - $since);
                     $lastOut = $at;
+                    if ($sessions !== []) {
+                        $sessions[array_key_last($sessions)][1] = $at;
+                    }
                     $state = self::OFF;
                     $since = null;
 
@@ -483,6 +490,7 @@ class TimeClock
             'auto_break' => $autoBreak,
             'first_in' => $firstIn,
             'last_out' => $lastOut,
+            'sessions' => $sessions,
             'problems' => $problems,
             'broken' => $broken,
             'open' => $open,

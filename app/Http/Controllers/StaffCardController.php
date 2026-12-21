@@ -44,7 +44,7 @@ class StaffCardController extends Controller
 
         Cache::put($this->key($staff), $code, now()->addMinutes(self::HOLD_MINUTES));
 
-        return back()->with('success', $staff->firstName().'’s card is ready. Print or download it now — it cannot be shown again.');
+        return back()->with('success', $staff->name.'’s card is ready. Print or download it now — it cannot be shown again.');
     }
 
     /** The QR as SVG, for the page and the print dialogue. */
@@ -83,7 +83,11 @@ class StaffCardController extends Controller
         // a PIN nobody can key.
         $length = (int) config('kiosk.pin_length');
 
-        $data = $request->validate([
+        // Back to this person's page with the Time clock open, whatever page
+        // sent the form and whether it was refused or saved (QA, 15 Dec 2026).
+        $place = route('staff.show', [$staff, 'tab' => 'details', 'pin' => 1]).'#time-clock';
+
+        $data = \Illuminate\Support\Facades\Validator::make($request->all(), [
             // Confirmed, because a mistyped PIN is not discovered until
             // somebody is standing at the clock unable to start their shift.
             //
@@ -102,11 +106,20 @@ class StaffCardController extends Controller
                     }
                 },
             ],
-        ]);
+        ], [
+            'kiosk_pin.confirmed' => 'The two PINs do not match. Type the same digits in both boxes.',
+            'kiosk_pin.digits' => 'A clock PIN is '.$length.' digits.',
+        ], ['kiosk_pin' => 'PIN']);
 
-        $staff->setKioskPin($data['kiosk_pin']);
+        if ($data->fails()) {
+            return redirect()->to($place)->withErrors($data)->withInput($request->except('kiosk_pin', 'kiosk_pin_confirmation'));
+        }
 
-        return back()->with('success', $staff->firstName().'’s clock PIN has been set.');
+        $staff->setKioskPin($data->validated()['kiosk_pin']);
+
+        // Their name as the page shows it: "Teacher's clock PIN" read as nobody (QA, 15 Dec 2026).
+        return redirect()->to(route('staff.show', [$staff, 'tab' => 'details']).'#time-clock')
+            ->with('success', $staff->name.'’s clock PIN has been set.');
     }
 
     /** Whether this staff member's freshly issued card is still printable. */

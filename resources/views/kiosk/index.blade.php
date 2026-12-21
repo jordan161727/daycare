@@ -4,13 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Check in — {{ $companyName }}</title>
+    <title>Check in · {{ $appName }}</title>
     @include('layouts.favicon')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 {{-- Standalone, not inside layouts.app: there is no sidebar to offer somebody
      standing at a door, and every link on it goes somewhere they may not be. --}}
 <body class="kiosk-touch min-h-dvh bg-slate-50 text-slate-900 antialiased">
+<x-old-browser-banner />
 
 <a href="#pad" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-slate-900 focus:px-5 focus:py-3 focus:text-white">Skip to the keypad</a>
 

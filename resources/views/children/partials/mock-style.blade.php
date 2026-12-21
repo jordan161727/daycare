@@ -30,6 +30,21 @@
     .ch .tbl td { padding: 9px 9px; border-bottom: 1px solid #f0f1f5; vertical-align: middle; white-space: nowrap; }
     .dark .ch .tbl th { color: #94a3b8; border-color: rgb(255 255 255 / .1); } .dark .ch .tbl td { border-color: rgb(255 255 255 / .06); }
     .ch .tbl.people th, .ch .tbl.people td { padding: 8px 6px; white-space: normal; }
+    /* The roster, sized so Record stays on a laptop screen beside the sidebar.
+       Real names, guardians, alerts and missing items run far longer than the
+       mock-up's, and with every cell on one line a single long one widened its
+       column for all sixty rows. These wrap or clip at a set width instead,
+       each with the whole text on hover. */
+    .ch .tbl[data-children-table] th, .ch .tbl[data-children-table] td { padding-left: 7px; padding-right: 7px; }
+    .ch .tbl[data-children-table] .ch-name { white-space: normal; max-width: 150px; line-height: 1.25; }
+    .ch .tbl[data-children-table] td.ch-wrap { white-space: normal; width: 150px; min-width: 150px; max-width: 150px; }
+    /* A chip too long for the column ends in "…" rather than wrapping (a
+       two-line pill reads as two things) or running under the next column. */
+    .ch .tbl[data-children-table] td.ch-wrap .pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    .ch .tbl[data-children-table] td.ch-wrap .na-alert { max-width: 100%; overflow: hidden; }
+    .ch .tbl[data-children-table] td.ch-wrap .na-alert > span:not(.na-alert-sev) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .ch .tbl[data-children-table] td.ch-wrap .na-alert-sev { flex: none; }
+    .ch .tbl[data-children-table] .ch-clip { display: block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
     .ch .tbl.people td:nth-child(4) { white-space: nowrap; }
     .ch .tbl tbody tr.row { cursor: pointer; } .ch .tbl tbody tr.row:hover td { background: #f7f9fd; } .dark .ch .tbl tbody tr.row:hover td { background: rgb(255 255 255 / .04); }
     .ch .tbl th.sortable a { color: inherit; } .ch .tbl th.on a { color: #1b5e91; }

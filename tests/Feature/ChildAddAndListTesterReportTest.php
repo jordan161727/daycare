@@ -107,34 +107,31 @@ class ChildAddAndListTesterReportTest extends TestCase
 
     /* ---- 4: the same child twice ---- */
 
-    public function test_a_child_with_the_same_name_and_birthday_is_warned_about_before_saving(): void
+    public function test_a_child_whose_name_is_on_file_is_refused(): void
     {
         // On file with the birthday in birth_date only — never matched before.
         $first = Child::create(['lan' => '10102', 'first_name' => 'Mary Ann', 'last_name' => 'Lee', 'status' => 'Active', 'classroom_override' => 'PreK', 'birth_date' => '2021-06-16']);
         $form = $this->activeFormFields(['first_name' => ' maryann ', 'last_name' => 'LEE', 'status' => 'Active', 'birth_date' => '06/16/2021']);
 
         $this->actingAs($this->admin)->post(route('children.store'), $form)
-            ->assertSessionHasErrors(['duplicate' => 'A child with this name and birthday already exists: LAN 10102 · Mary Ann Lee · PreK · Active · born Jun 16, 2021. Open that record, or press "Continue anyway" if this is a different child.'])
+            ->assertSessionHasErrors(['duplicate' => 'A child with this name already exists: LAN 10102 · Mary Ann Lee · PreK · Active · born Jun 16, 2021. Two children can’t share a name — open that record instead, or, if this really is another child, add a middle name or initial to tell them apart.'])
             ->assertSessionHas('duplicate_of', $first->id);
         $this->assertSame(1, Child::count());
 
-        // The form comes back with what was typed, a way to the record, and Save anyway.
+        // The form comes back with what was typed and a way to the record — no way past (16 Dec 2026).
         $this->actingAs($this->admin)->get(route('children.create'))
             ->assertSee('data-duplicate', false)
             ->assertSee('href="'.route('children.show', $first).'"', false)
-            ->assertSee('name="confirm_duplicate" value="1"', false)
+            ->assertDontSee('name="confirm_duplicate"', false)
             ->assertSee('value="maryann"', false);
 
-        // Saying so saves it.
-        $this->actingAs($this->admin)->post(route('children.store'), $form + ['confirm_duplicate' => '1'])->assertSessionHasNoErrors();
-        $this->assertSame(2, Child::count());
-
-        // A different birthday is a different child — no warning.
-        $this->actingAs($this->admin)->post(route('children.store'), ['birth_date' => '06/17/2021'] + $form)->assertSessionHasNoErrors();
-        $this->assertSame(3, Child::count());
+        // Neither the old "Continue anyway" nor a different birthday gets past: the name alone decides.
+        $this->actingAs($this->admin)->post(route('children.store'), $form + ['confirm_duplicate' => '1'])->assertSessionHasErrors('duplicate');
+        $this->actingAs($this->admin)->post(route('children.store'), ['birth_date' => '06/17/2021'] + $form)->assertSessionHasErrors('duplicate');
+        $this->assertSame(1, Child::count());
     }
 
-    public function test_the_spreadsheet_import_lists_a_child_already_on_file_for_confirmation(): void
+    public function test_the_spreadsheet_import_never_adds_a_child_whose_name_is_on_file(): void
     {
         Child::create(['lan' => '10102', 'first_name' => 'Jace', 'last_name' => 'Miller', 'status' => 'Active', 'dob' => '2022-05-04', 'birth_date' => '2022-05-04']);
         $csv = fn () => UploadedFile::fake()->createWithContent('children.csv', "LAN,First Name,Last Name,Date of Birth\n20001,jace,MILLER ,2022-05-04\n20002,New,Kid,2023-01-02\n");
@@ -142,17 +139,22 @@ class ChildAddAndListTesterReportTest extends TestCase
         $this->actingAs($this->admin)->post(route('children.import'), ['file' => $csv()])
             ->assertSessionHas('success', fn (string $m) => str_contains($m, '1 created') && str_contains($m, '1 row(s) look like a child already on file and were not added'))
             ->assertSessionHas('import_duplicates', fn (array $rows) => count($rows) === 1
-                && str_starts_with($rows[0], 'Row 2: jace MILLER was not added. A child with this name and birthday already exists: LAN 10102 · Jace Miller'));
+                && str_starts_with($rows[0], 'Row 2: jace MILLER was not added. A child with this name already exists: LAN 10102 · Jace Miller'));
         $this->assertDatabaseMissing('children', ['lan' => '20001']);
 
         $this->actingAs($this->admin)->get(route('children.import.form'))
             ->assertSee('data-import-duplicates', false)
-            ->assertSee('name="confirm_duplicates"', false);
+            ->assertDontSee('name="confirm_duplicates"', false)
+            ->assertSee('add a middle name or initial', false);
 
-        // Confirmed: added.
+        // The old "add them anyway" box no longer adds them (16 Dec 2026), nor does another birthday.
         $this->actingAs($this->admin)->post(route('children.import'), ['file' => $csv(), 'confirm_duplicates' => '1'])
-            ->assertSessionHas('import_duplicates', []);
-        $this->assertDatabaseHas('children', ['lan' => '20001']);
+            ->assertSessionHas('import_duplicates', fn (array $rows) => count($rows) === 1);
+        $this->assertDatabaseMissing('children', ['lan' => '20001']);
+        $other = UploadedFile::fake()->createWithContent('children.csv', "LAN,First Name,Last Name,Date of Birth\n20003,Jace,Miller,2019-09-09\n");
+        $this->actingAs($this->admin)->post(route('children.import'), ['file' => $other])
+            ->assertSessionHas('import_duplicates', fn (array $rows) => count($rows) === 1);
+        $this->assertDatabaseMissing('children', ['lan' => '20003']);
     }
 
     /* ---- 6: leaving Add part-way ---- */
@@ -230,9 +232,14 @@ class ChildAddAndListTesterReportTest extends TestCase
         $child = Child::create(['lan' => '10001', 'first_name' => 'Late', 'last_name' => 'Kid', 'status' => 'Active']);
         $expected = 'Hours 7:00 AM – 8:00 PM fall outside when the center is open (7:00 AM – 6:00 PM). Check the times.';
 
-        $this->actingAs($this->admin)->put(route('children.update', $child), ['first_name' => 'Late', 'last_name' => 'Kid', 'status' => 'Active', 'drop_off_time' => '07:00', 'pick_up_time' => '20:00'])
+        // New hours like these need the director's tick first (QA round 7, B-07)…
+        $edit = ['first_name' => 'Late', 'last_name' => 'Kid', 'status' => 'Active', 'drop_off_time' => '07:00', 'pick_up_time' => '20:00'];
+        $this->actingAs($this->admin)->put(route('children.update', $child), $edit)->assertSessionHasErrors('confirm_hours');
+        $this->assertNull($child->fresh()->pick_up_time, 'not saved without the tick');
+        $this->actingAs($this->admin)->put(route('children.update', $child), $edit + ['confirm_hours' => '1'])
             ->assertSessionHasNoErrors()->assertSessionHas('hours_warning', $expected);
 
+        // …and once on file they save again without it, still flagged.
         $this->actingAs($this->admin)->put(route('children.overview', $child), ['schedule_days' => ['', 1], 'drop_off_time' => '07:00', 'pick_up_time' => '20:00'])
             ->assertSessionHasNoErrors()->assertSessionHas('hours_warning', $expected);
         $this->actingAs($this->admin)->get(route('children.show', $child))->assertSee('data-hours-warning', false)->assertSee($expected);

@@ -1,5 +1,9 @@
 @extends('layouts.app')
 @section('title', 'Messages')
+{{-- Out of the live sync (resources/js/live-sync.js): a conversation being
+     read is not redrawn for a check-in elsewhere; Messages has its own
+     unread check. --}}
+@push('live-sync')<meta name="live-sync" content="off">@endpush
 @section('content')
 {{--
     Messages — Phase 9 of docs/work.md, as Messages.dc.html draws it.
@@ -30,6 +34,10 @@
         'urls' => [
             'show' => url('/messages'), 'store' => route('messages.store'), 'recipients' => route('messages.recipients'),
             'search' => route('messages.search'), 'polish' => route('messages.polish'), 'upload' => route('messages.upload'),
+            // Not set up yet: this opens the child's record on the app pop-up
+            // (invite code, invite by text), or "ask the office" for a teacher.
+            'setup' => route('messages.index'),
+            'parentApp' => $isAdmin ? route('parent-app.index') : null,
         ],
     ]))" :data-view="view" data-view="{{ $view }}" style="display: flex; flex-direction: column; gap: 18px;">
 
@@ -94,7 +102,8 @@
                                     </template>
                                 </div>
                                 <div x-show="m.text" class="bubble" :class="m.out ? 'out' : ''" x-text="m.text"></div>
-                                <span class="meta" x-text="m.meta"></span>
+                                {{-- The meta line ends "· To Maria Alam (Mother)" on a family's message (24 Nov 2026). --}}
+                                <span class="meta"><span x-show="m.urgent" class="urg-tag" data-urgent-tag>Urgent · app + text</span><span x-text="m.meta" :data-sent-to="m.to"></span></span>
                             </div>
                         </template>
                     </div>
@@ -136,12 +145,24 @@
                 {{-- A family: the one chosen, or the search to choose one. --}}
                 <div x-show="nw.to === 'family'" style="display: flex; flex-direction: column; gap: 8px;">
                     <div x-show="fam" x-cloak class="famrow">
-                        <div style="display: flex; flex-direction: column;">
+                        <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
                             <span style="font-weight: 600;"><span x-text="fam ? fam.child : ''"></span> · <span x-text="fam ? fam.room : ''"></span></span>
-                            <span style="font-size: 12.5px;" class="muted">
-                                <span x-show="fam && fam.phones">Texts go to <span x-text="fam ? fam.gets : ''"></span> · “Texts” ticked on the child’s record</span>
+                            {{-- Through the app unless "Send as text instead" is chosen (27 Nov 2026).
+                                 One chip per contact, saying how this message reaches them (9 Dec 2026). --}}
+                            <div x-show="fam && fam.via !== 'text'" class="who" data-fam-app>
+                                <template x-for="p in shownPeople()" :key="p.name + p.rel">
+                                    <span class="who-p" :data-person-state="p.state"><span x-text="p.name + ' · ' + p.rel"></span><em :class="badge(p).cls" x-text="badge(p).txt"></em></span>
+                                </template>
+                            </div>
+                            <span style="font-size: 12.5px; color: #be123c;" x-show="fam && fam.via !== 'text' && ! fam.onApp" data-fam-noapp>
+                                <span x-show="! nw.urgent">Nobody in this family uses the {{ config('daycare.parent_app.name') }} app yet<span x-show="fam && fam.appSkipped"> — <span x-text="fam ? fam.appSkipped : ''"></span> hasn’t set it up</span>. Turn on Urgent to text them.</span>
+                                <span x-show="nw.urgent && fam && ! fam.phones">Nobody in this family uses the app or gets texts.</span>
+                            </span>
+                            <span style="font-size: 12.5px;" class="muted" x-show="fam && fam.via === 'text'" data-fam-text>
+                                <span x-show="fam && fam.phones">Text message · goes to <span x-text="fam ? fam.gets : ''"></span> · “Texts” ticked on the child’s record</span>
                                 <span x-show="fam && ! fam.phones" style="color: #be123c;">Nobody on this child’s record can get texts — tick “Texts” on a contact first.</span>
                                 <span x-show="fam && fam.skipped" class="faint"> · Skipped: <span x-text="fam ? fam.skipped : ''"></span></span>
+                                <button type="button" class="linkish" @click="fam.via = 'app'" data-fam-use-app>Use the app instead</button>
                             </span>
                         </div>
                         <button type="button" class="btn" style="min-height: 32px; padding: 5px 10px;" @click="fam = null">Change</button>
@@ -157,7 +178,7 @@
                             <template x-for="c in famResults" :key="c.child_id">
                                 <button type="button" class="pick" @click="fam = c; famResults = []; loadRecipients()">
                                     <span style="font-weight: 600;"><span x-text="c.child"></span> · <span x-text="c.room"></span></span>
-                                    <span style="font-size: 12px;" class="muted" x-text="c.phones ? 'Texts: ' + c.gets : 'Nobody can get texts'"></span>
+                                    <span style="font-size: 12px;" class="muted" x-text="c.onApp ? 'App: ' + c.app : 'Not on the app'"></span>
                                 </button>
                             </template>
                         </div>
@@ -197,7 +218,7 @@
                 <span class="lblu">Who can see this conversation</span>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                     <button type="button" class="opt" :class="nw.kind === 'room' ? 'on' : ''" @click="nw.kind = 'room'"><span class="kind room">Room</span><b>Teachers in the room + you</b><span>The child’s day, supplies, pick-up</span></button>
-                    <button type="button" class="opt" :class="nw.kind === 'office' ? 'on' : ''" @click="nw.kind = 'office'"><span class="kind office">Office</span><b>Office only — teachers can’t see it</b><span>Tuition, DSS, enrollment, anything private</span></button>
+                    <button type="button" class="opt" :class="nw.kind === 'office' ? 'on' : ''" @click="nw.kind = 'office'"><span class="kind office">Office</span><b>Office only. Teachers can’t see it</b><span>Tuition, DSS, enrollment, anything private</span></button>
                 </div>
             </div>
             <div x-show="nw.to === 'everyone'" x-cloak style="display: flex; gap: 10px; align-items: center; padding: 10px 12px; background: #f2f4f9; border-radius: 10px; font-size: 13px;"><span class="kind ann">Announcement</span><span>One-way. If a parent replies, it lands in <b>Office</b>.</span></div>
@@ -217,10 +238,36 @@
 
             <p x-show="error" x-cloak style="margin: 0; font-size: 13px; color: #be123c;" x-text="error"></p>
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid #f0f1f5;">
-                <span style="font-size: 13px;" class="muted" x-text="foot()"></span>
-                <button type="button" class="btn pri" style="min-height: 44px; padding: 10px 22px;" :disabled="! canSend()" @click="sendNew()" x-text="busy ? 'Sending…' : sendLabel()"></button>
+                <span style="font-size: 13px; flex: 1 1 260px;" class="muted" x-text="foot()"></span>
+                <div style="display: flex; gap: 10px; align-items: center; margin-left: auto;">
+                    {{-- Urgent (9 Dec 2026): the app and a text to every parent with Texts ticked. --}}
+                    <button type="button" x-show="nw.to === 'family' && (! fam || fam.via !== 'text')" class="urg" :class="nw.urgent ? 'on' : ''" role="switch" :aria-checked="nw.urgent ? 'true' : 'false'" @click="nw.urgent = ! nw.urgent" data-urgent title="Also texts every parent with Texts ticked">
+                        <span class="urg-sw"><i></i></span>Urgent
+                    </button>
+                    <button type="button" class="btn pri" style="min-height: 44px; padding: 10px 22px;" :disabled="! canSend()" @click="sendNew()" x-text="busy ? 'Sending…' : sendLabel()"></button>
+                </div>
             </div>
         </section>
+    </div>
+
+    {{-- Send pressed for a family nobody has set the app up for (9 Dec 2026). --}}
+    <div x-show="setupOpen" x-cloak class="msg-pop-back" @click.self="setupOpen = false" @keydown.escape.window="setupOpen = false" data-app-setup>
+        <div class="msg-pop ch-card" role="dialog" aria-modal="true" aria-labelledby="app-setup-title">
+            <div style="display: flex; justify-content: space-between; gap: 12px; align-items: flex-start;">
+                <h2 id="app-setup-title" style="margin: 0; font-size: 18px; font-weight: 700;">The parent app isn’t set up yet</h2>
+                <button type="button" class="btn sm" @click="setupOpen = false" aria-label="Close">✕</button>
+            </div>
+            <p style="margin: 0; font-size: 14px; line-height: 1.5;" data-app-setup-body>
+                Messages go to the {{ config('daycare.parent_app.name') }} app, and nobody in <b x-text="fam ? fam.child + '’s' : 'this'"></b> family has set it up<span x-show="fam && fam.appSkipped"> — <span x-text="fam ? fam.appSkipped : ''"></span> is the app parent and hasn’t joined</span>. This message wasn’t sent.
+            </p>
+            <p x-show="! isAdmin" style="margin: 0; font-size: 13px;" class="muted">Ask the office to invite them to the app.</p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding-top: 10px; border-top: 1px solid #f0f1f5;">
+                <button type="button" class="btn" @click="setupOpen = false">Cancel</button>
+                <button type="button" class="btn" x-show="fam && fam.phones" @click="setupOpen = false; nw.urgent = true; sendNew()" data-app-setup-urgent>Send urgent by text</button>
+                <a class="btn pri" :href="fam ? urls.setup + '?child=' + fam.child_id : '#'" data-app-setup-link x-text="isAdmin ? 'Set up the parent app' : 'See ' + (fam ? fam.child.split(',')[0] : 'the child') + '’s record'"></a>
+            </div>
+            <a x-show="urls.parentApp" :href="urls.parentApp" class="linkish" style="align-self: flex-end; padding: 0; font-size: 12.5px;" data-app-setup-page>Open the Parent app page</a>
+        </div>
     </div>
 
     <input type="file" x-ref="file" accept="" style="display: none;" @change="upload($event)">
@@ -246,12 +293,16 @@ function messagesPage(opts) { return {
     isAdmin: opts.isAdmin,
     rooms: opts.rooms,
     roomsLabel: opts.rooms.join(' / '),
+    appName: @js(config('daycare.parent_app.name')),
     lines: opts.lines,
     urls: opts.urls,
 
     tab: 'all',
     search: '',
     reply: '',
+    // One key per draft: a second click can't send it twice (see SendOnce).
+    replyKey: window.sendKey ? window.sendKey() : '',
+    newKey: window.sendKey ? window.sendKey() : '',
     busy: false,
     error: '',
     pol: {which: null, text: ''},
@@ -259,7 +310,8 @@ function messagesPage(opts) { return {
     pickFor: null,
     pickKind: 'photo',
 
-    nw: {to: 'family', room: opts.rooms[0] || null, kind: 'room', text: ''},
+    nw: {to: 'family', room: opts.rooms[0] || null, kind: 'room', text: '', urgent: false},
+    setupOpen: false,
     fam: opts.startWith,
     famQuery: '',
     famResults: [],
@@ -310,10 +362,11 @@ function messagesPage(opts) { return {
         this.busy = true;
         this.error = '';
         try {
-            const response = await window.postJson(this.urls.show + '/' + this.current.id + '/reply', {body: this.reply.trim() || null, media: this.att.reply});
+            const response = await window.postJson(this.urls.show + '/' + this.current.id + '/reply', {body: this.reply.trim() || null, media: this.att.reply, _idem: this.replyKey});
             const data = await response.json().catch(() => ({}));
             if (! response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] || data.message || 'Could not send.');
             this.current = data;
+            this.replyKey = window.sendKey ? window.sendKey() : '';
             this.reply = '';
             this.att.reply = [];
             this.pol.which = null;
@@ -420,29 +473,60 @@ function messagesPage(opts) { return {
     },
     foot() {
         if (this.nw.to === 'everyone') return 'From the Office line · STOP and restricted contacts skipped';
+        // No family chosen yet: "the child's room", not every room in a row.
+        const room = this.nw.to === 'room' ? this.nw.room : (this.fam ? this.fam.room : (this.rooms.length === 1 ? this.rooms[0] : 'the child’s room'));
+        if (this.nw.to === 'family' && (! this.fam || this.fam.via !== 'text')) {
+            const app = 'Shows in the ' + this.appName + ' app' + (this.nw.urgent ? ' and is texted to parents with Texts ticked' : '') + '. ';
+            return app + (this.nw.kind === 'office' ? 'Replies come back to Office.' : 'Replies go to ' + room + ' teachers and you.');
+        }
         if (this.nw.kind === 'office' && this.nw.to === 'family') return 'From the Office line · replies come back to Office';
-        const room = this.nw.to === 'room' ? this.nw.room : (this.fam ? this.fam.room : this.roomsLabel);
         return 'From the Classroom line · replies go to ' + room + ' teachers and you';
     },
+    /* The chips (Jordan, 9 Dec 2026): once the App parent has joined, only
+       them, plus, when Urgent is on, the parents who'll get the text. Nobody
+       on the app yet: every contact, so the office sees who's missing. */
+    shownPeople() {
+        const people = this.fam ? this.fam.people || [] : [];
+        if (! people.some(p => p.state === 'app')) return people;
+        return people.filter(p => p.state === 'app' || (this.nw.urgent && p.texts));
+    },
+    /* How this message reaches one contact: the chip's tag. */
+    badge(p) {
+        const text = this.nw.urgent && p.texts;
+        if (p.state === 'never') return {txt: 'never', cls: 'b-never'};
+        if (p.state === 'app') return {txt: text ? 'app + text' : 'app', cls: 'b-app'};
+        if (text) return {txt: 'text', cls: 'b-text'};
+        if (p.state === 'setup') return {txt: 'no app yet', cls: 'b-setup'};
+        return {txt: 'no app', cls: 'b-none'};
+    },
+    /* A family message the app can't deliver: nobody joined, and not urgent
+       (or urgent with nobody to text either). */
+    needsSetup() {
+        if (this.nw.to !== 'family' || ! this.fam || this.fam.via === 'text' || this.fam.onApp) return false;
+        return ! (this.nw.urgent && this.fam.phones);
+    },
     sendLabel() {
-        if (this.nw.to === 'family') return 'Send';
+        if (this.nw.to === 'family') return this.nw.urgent ? 'Send urgent' : 'Send';
         return this.rc ? 'Send to ' + this.rcTitle().split(' · ')[0] : 'Send';
     },
     canSend() {
         if (this.busy) return false;
         if (! this.nw.text.trim() && ! this.att.new.length) return false;
-        if (this.nw.to === 'family') return !! (this.fam && this.fam.phones);
-        if (this.nw.to === 'room') return !! this.nw.room;
+        // Nobody on the app: Send still works, and says so in a pop-up (9 Dec 2026).
+        if (this.nw.to === 'family') return !! (this.fam && (this.fam.via === 'text' ? this.fam.phones : true));
+        // A room where nobody gets texts: nothing to send (24 Nov 2026).
+        if (this.nw.to === 'room') return !! this.nw.room && (! this.rc || this.included().some(r => r.phones > 0));
         return true;
     },
     async sendNew() {
         if (! this.canSend()) return;
+        if (this.needsSetup()) { this.setupOpen = true; return; }
         this.busy = true;
         this.error = '';
         try {
             const response = await window.postJson(this.urls.store, {
-                to: this.nw.to, child_id: this.fam ? this.fam.child_id : null, room: this.nw.room, kind: this.nw.kind,
-                body: this.nw.text.trim() || null, media: this.att.new, exclude: this.excl,
+                to: this.nw.to, child_id: this.fam ? this.fam.child_id : null, via: this.fam ? (this.fam.via || 'app') : null, urgent: this.nw.to === 'family' && this.nw.urgent, room: this.nw.room, kind: this.nw.kind,
+                body: this.nw.text.trim() || null, media: this.att.new, exclude: this.excl, _idem: this.newKey,
             });
             const data = await response.json().catch(() => ({}));
             if (! response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] || data.message || 'Could not send.');

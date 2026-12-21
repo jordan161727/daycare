@@ -76,6 +76,6 @@ class QaPagesSeventeenNovTest extends TestCase
 
         // Display only: the stored values are as they were.
         $this->assertSame('+17165550116', $person->fresh()->cell);
-        $this->assertSame('7165550199', $admin->fresh()->phone);
+        $this->assertSame('7165550199', $admin->fresh()->getRawOriginal('phone'));
     }
 }

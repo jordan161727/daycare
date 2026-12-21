@@ -101,6 +101,32 @@ class Enrollment
         });
     }
 
+    /**
+     * A withdrawal still to come, called off (QA, 22 Dec 2026): the child
+     * was Active with a last day today or ahead, and now has none. Only
+     * before the nightly command has taken them off the roll — after that
+     * it is Re-enroll. Written to the enrollment history like the withdrawal.
+     */
+    public function cancelWithdrawal(Child $child): Child
+    {
+        return DB::transaction(function () use ($child) {
+            $was = $child->withdrawn_on;
+            $reason = $child->withdrawal_reason;
+
+            $child->withdrawn_on = null;
+            $child->withdrawal_reason = null;
+            $child->withdrawal_note = null;
+            $child->could_return = null;
+            $child->save();
+
+            $child->recordEvent('withdrawal_cancelled', 'Withdrawal cancelled · staying', trim(
+                ($was ? 'Was leaving after '.$was->format('M j, Y') : '').(filled($reason) ? ' · '.$reason : ''), ' ·'
+            ) ?: null);
+
+            return $child;
+        });
+    }
+
     /** Withdrawn → Active, with the same LAN and family. */
     public function reenroll(Child $child): Child
     {

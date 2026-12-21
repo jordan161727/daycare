@@ -69,7 +69,7 @@ class LayoutChromeTest extends TestCase
         $label = fn (string $text) => '<span x-show="!collapsed">'.$text.'</span>';
 
         $this->actingAs($admin)->get(route('dashboard'))->assertOk()
-            ->assertSeeInOrder(array_map($label, ['Dashboard', 'Floor plan', 'Director Attendance', 'Teacher Attendance', 'Children', 'Staff', 'Staff attendance', 'Schedule', 'Messages', 'DSS', 'Reports', 'Settings']), false)
+            ->assertSeeInOrder(array_map($label, ['Dashboard', 'Floor plan', 'Director Attendance', 'Teacher Attendance', 'Children', 'Staff', 'Staff attendance', 'Schedule', 'Messages', 'Calendar', 'DSS', 'Reports', 'Settings']), false)
             ->assertSeeInOrder(['>Staff</p>', '>Families</p>', '>Only you</p>'], false)
             ->assertDontSee('>New</span>', false) // badges parked 26 Oct 2026
             ->assertSee('>Private</span>', false)

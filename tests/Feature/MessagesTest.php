@@ -80,7 +80,7 @@ class MessagesTest extends TestCase
     public function test_a_room_message_from_a_teacher_opens_the_family_conversation_and_delivers_to_both_parents(): void
     {
         $this->actingAs($this->maryJo)->postJson(route('messages.store'), [
-            'to' => 'family', 'child_id' => $this->ava->id, 'body' => 'Hi, Ava is down to 2 diapers. Could you send a pack in tomorrow?',
+            'to' => 'family', 'via' => 'text', 'child_id' => $this->ava->id, 'body' => 'Hi, Ava is down to 2 diapers. Could you send a pack in tomorrow?',
         ])->assertOk()->assertJsonPath('summary', '2 delivered');
 
         $thread = MessageThread::sole();
@@ -102,7 +102,7 @@ class MessagesTest extends TestCase
     public function test_an_office_conversation_is_hidden_from_teachers(): void
     {
         $this->actingAs($this->admin)->postJson(route('messages.store'), [
-            'to' => 'family', 'child_id' => $this->ava->id, 'kind' => 'office', 'body' => 'A reminder that October tuition ($1,240) is due this Friday.',
+            'to' => 'family', 'via' => 'text', 'child_id' => $this->ava->id, 'kind' => 'office', 'body' => 'A reminder that October tuition ($1,240) is due this Friday.',
         ])->assertOk();
 
         $thread = MessageThread::sole();
@@ -118,7 +118,7 @@ class MessagesTest extends TestCase
         $this->actingAs($this->maryJo)->postJson(route('messages.reply', $thread), ['body' => 'hi'])->assertNotFound();
 
         // And a teacher cannot start one.
-        $this->actingAs($this->maryJo)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $this->ava->id, 'kind' => 'office', 'body' => 'x'])->assertStatus(422);
+        $this->actingAs($this->maryJo)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $this->ava->id, 'kind' => 'office', 'body' => 'x'])->assertStatus(422);
     }
 
     public function test_a_room_message_lands_in_every_family_of_the_room_except_the_ones_unticked(): void
@@ -170,7 +170,7 @@ class MessagesTest extends TestCase
 
     public function test_a_parents_reply_lands_in_the_family_thread_and_is_unread_until_opened(): void
     {
-        $this->actingAs($this->maryJo)->postJson(route('messages.store'), ['to' => 'family', 'child_id' => $this->ava->id, 'body' => 'Is picture day this Friday?'])->assertOk();
+        $this->actingAs($this->maryJo)->postJson(route('messages.store'), ['to' => 'family', 'via' => 'text', 'child_id' => $this->ava->id, 'body' => 'Is picture day this Friday?'])->assertOk();
         $thread = MessageThread::sole();
 
         // Nothing waiting yet: the centre spoke last.
@@ -239,7 +239,7 @@ class MessagesTest extends TestCase
         Storage::disk('local')->assertExists($upload['path']);
 
         $this->actingAs($this->maryJo)->postJson(route('messages.store'), [
-            'to' => 'family', 'child_id' => $this->ava->id, 'body' => 'First finger painting!', 'media' => [['path' => $upload['path'], 'kind' => 'photo', 'name' => 'finger-painting.jpg', 'size' => '0.1 MB']],
+            'to' => 'family', 'via' => 'text', 'child_id' => $this->ava->id, 'body' => 'First finger painting!', 'media' => [['path' => $upload['path'], 'kind' => 'photo', 'name' => 'finger-painting.jpg', 'size' => '0.1 MB']],
         ])->assertOk();
 
         $message = Message::sole();
@@ -253,7 +253,7 @@ class MessagesTest extends TestCase
 
     public function test_the_child_record_opens_a_new_message_to_that_family(): void
     {
-        $html = $this->actingAs($this->maryJo)->get(route('messages.index', ['child' => $this->ava->id]))->assertOk()->getContent();
+        $html = $this->actingAs($this->maryJo)->get(route('messages.index', ['child' => $this->ava->id, 'via' => 'text']))->assertOk()->getContent();
 
         $this->assertStringContainsString('Daniel Ortiz (Father) and Rosa Cruz (Mother)', $html);
         $this->assertStringContainsString('data-view="new"', $html);

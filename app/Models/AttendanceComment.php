@@ -3,8 +3,6 @@
 namespace App\Models;
 
 use App\Enums\CommentTag;
-use App\Observers\AttendanceCommentObserver;
-use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Carbon;
@@ -20,10 +18,10 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * notes can be read back by day — Friday's, on Monday — and the log page can
  * list every note of a day without walking the attendance table.
  *
- * Parents see it in the app's Daily report and get a push (17 Nov 2026):
- * AttendanceCommentObserver → ParentAlerts.
+ * Staff only (Jordan, 18 Dec 2026): messaging a family happens from Messages
+ * or the child's profile, never from the register. A comment no longer pushes
+ * to parents or shows in the app's Daily report, as it did from 17 Nov 2026.
  */
-#[ObservedBy([AttendanceCommentObserver::class])]
 class AttendanceComment extends Model
 {
     use SoftDeletes;

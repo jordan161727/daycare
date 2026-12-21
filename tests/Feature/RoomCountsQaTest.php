@@ -108,7 +108,8 @@ class RoomCountsQaTest extends TestCase
     {
         $response = $this->actingAs($this->admin)->get(route('attendance.index', ['date' => self::DAY]))->assertOk();
 
-        $this->assertSame(['enrolled' => 5, 'expected' => 4, 'in' => 2, 'absent' => 1, 'still_to_come' => 1, 'late' => 0, 'not_in' => 3], $response->viewData('dayCounts'));
+        // 'in' is arrived today; 'here' is on the premises now (ChildPresence, Dec 2026).
+        $this->assertSame(['enrolled' => 5, 'expected' => 4, 'in' => 2, 'absent' => 1, 'still_to_come' => 1, 'late' => 0, 'not_in' => 3, 'here' => 2], $response->viewData('dayCounts'));
         $this->assertFalse($response->viewData('dayIsOver'));
 
         $html = $response->getContent();

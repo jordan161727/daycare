@@ -28,5 +28,7 @@ interface Mailer
         string $text,
         string $category,
         array $inline = [],
+        // Copied in, each a plain address (22 Dec 2026: the 6 PM alert's CC).
+        array $cc = [],
     ): void;
 }

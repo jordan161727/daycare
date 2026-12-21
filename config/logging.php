@@ -65,6 +65,17 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // Texts (9 Dec 2026): every text sent, refused or replied, in one
+        // file: storage/logs/twilio-YYYY-MM-DD.log, kept 30 days. Numbers and
+        // Twilio's ids, never a token; the text itself only in the log driver.
+        'twilio' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/twilio.log'),
+            'level' => 'debug',
+            'days' => 30,
+            'replace_placeholders' => true,
+        ],
+
         'daily' => [
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),

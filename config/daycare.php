@@ -39,6 +39,24 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Not checked out (temporary, 10 Dec 2026)
+    |--------------------------------------------------------------------------
+    |
+    | At `at` each day, children checked in today with no check-out are
+    | emailed to `email`, copied to `cc` (comma-separated). Blank email = off.
+    | `at` is the center's time (app.timezone, America/New_York): 18:00 is
+    | 6 PM Eastern. Command: children:not-checked-out.
+    |
+    */
+
+    'not_checked_out_alert' => [
+        'email' => env('NOT_CHECKED_OUT_ALERT_EMAIL'),
+        'cc' => env('NOT_CHECKED_OUT_ALERT_CC'),
+        'at' => env('NOT_CHECKED_OUT_ALERT_AT', '18:00'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Messages (Phase 9)
     |--------------------------------------------------------------------------
     |
@@ -56,8 +74,9 @@ return [
 
     'messages' => [
         'driver' => env('DAYCARE_SMS_DRIVER', 'log'),
-        'classroom_line' => env('DAYCARE_CLASSROOM_LINE', '(716) 555-0143'),
-        'office_line' => env('DAYCARE_OFFICE_LINE', '(716) 555-0142'),
+        // One Twilio number for now (TWILIO_INFO_NUMBER) serves as both lines.
+        'classroom_line' => env('DAYCARE_CLASSROOM_LINE', env('TWILIO_INFO_NUMBER', '(716) 555-0143')),
+        'office_line' => env('DAYCARE_OFFICE_LINE', env('TWILIO_INFO_NUMBER', '(716) 555-0142')),
         // Days a video link stays open. A video is too big for a text, so
         // the parent gets a private link instead; it should not live for ever.
         'video_link_days' => 30,
@@ -84,6 +103,14 @@ return [
         // The sandbox's shortcut: the sign-in code comes back in the API's
         // answer. Ignored unless APP_ENV is local as well.
         'show_codes' => (bool) env('PARENT_APP_SHOW_CODES', false),
+        // Parent onboarding (24 Nov 2026): where the invite text's link
+        // points, and the buttons on the /invite page. Blank store links hide
+        // their button; a blank public URL falls back to APP_URL.
+        'public_url' => env('PARENT_APP_PUBLIC_URL'),
+        'app_store_url' => env('PARENT_APP_STORE_URL'),
+        'play_store_url' => env('PARENT_APP_PLAY_URL'),
+        // Invite codes the office hands over (25 Nov 2026): how long one works.
+        'invitation_expiry_days' => (int) env('PARENT_APP_CODE_DAYS', 14),
     ],
 
     /*
@@ -241,6 +268,24 @@ return [
     | capacity is above its group cap has to run as two groups, and the
     | floor plan says so.
     */
+    /*
+    | New York's staff : children ratio for each room's ages (18 NYCRR
+    | 418-1.8), children per adult — the strictest within the room's band,
+    | so a room that spans two NY ages is held to the tighter one. Settings >
+    | Rooms & hours warns when a saved ratio is looser (QA round 7, B-09).
+    | TO CONFIRM WITH OCFS before relying on it:
+    |   6 wk–18 mo 1:4 · 18–36 mo 1:5 · 3 yrs 1:7 · 4 yrs 1:8 · 5 yrs 1:9 ·
+    |   6–9 yrs 1:10 · 10–12 yrs 1:15
+    */
+    'ny_ratio' => [
+        'Infant' => 4,
+        'Transition' => 5,
+        'Toddler' => 5,
+        'PreK' => 7,
+        'UPK-4' => 8,
+        'School Age' => 10,
+    ],
+
     'ny_max_group' => [
         'Infant' => 8,
         'Transition' => 12,
@@ -305,6 +350,18 @@ return [
     | from the schedule and then corrected to what actually happened.
     |
     */
+
+    /*
+    | Per-person permissions (App\Services\Permissions). Switched off on
+    | 22 Dec 2026: the client doesn't want the Roles & permissions page. Off,
+    | the page, the staff Access tab and their routes are gone, saved changes
+    | are ignored, and everyone has plain role access (the built-in defaults,
+    | which are exactly the access before permissions existed).
+    | PERMISSIONS_ENABLED=true brings it all back.
+    */
+    'permissions' => [
+        'enabled' => (bool) env('PERMISSIONS_ENABLED', false),
+    ],
 
     'timesheet' => [
         /**

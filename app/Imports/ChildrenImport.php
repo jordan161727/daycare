@@ -298,6 +298,9 @@ class ChildrenImport implements ToCollection, WithHeadingRow
                     }
                 }
 
+                if ($child->wasChanged(self::TIMES) && ($outside = $this->hoursOutside($child))) {
+                    $notes[] = $outside;
+                }
                 $this->noteRow($rowNumber, $notes, $child);
                 $this->updated++;
 
@@ -321,10 +324,11 @@ class ChildrenImport implements ToCollection, WithHeadingRow
              * second time, and not dropped without a word. Uploading the
              * file again with "add them anyway" ticked adds them.
              */
-            $born = $data['birth_date'] ?? $data['dob'] ?? null;
-            if (! $this->confirmDuplicates && ($same = Child::findDuplicate($data['first_name'] ?? null, $data['last_name'] ?? null, $born))) {
+            // Since 16 Dec 2026 the name alone, and no "add them anyway":
+            // two children never share a name (confirmDuplicates is ignored).
+            if (($same = Child::findDuplicate($data['first_name'] ?? null, $data['last_name'] ?? null, null))) {
                 $this->duplicates[] = "Row {$rowNumber}: ".trim(($data['first_name'] ?? '').' '.($data['last_name'] ?? ''))
-                    .' was not added. '.$same->duplicateSummary($born);
+                    .' was not added. '.$same->duplicateSummary(null);
 
                 continue;
             }
@@ -349,6 +353,9 @@ class ChildrenImport implements ToCollection, WithHeadingRow
             $child = Child::create($data);
 
             $this->linkPeople($child, $data);
+            if ($outside = $this->hoursOutside($child)) {
+                $notes[] = $outside;
+            }
             $this->noteRow($rowNumber, $notes, $child);
             $this->created++;
 
@@ -370,6 +377,19 @@ class ChildrenImport implements ToCollection, WithHeadingRow
             : $note, $notes);
 
         $this->notes[] = "Row {$rowNumber}: ".$this->nameOf($child).' — '.implode('; ', $notes).'.';
+    }
+
+    /**
+     * Hours outside when the centre or room is open, said in the import's
+     * notes (QA B-07: five Jace Millers at 7:00 AM – 8:00 PM). A sheet has no
+     * "agreed with the director" box to tick, so the row is saved and the
+     * person importing is told, row by row, to check it.
+     */
+    private function hoursOutside(Child $child): ?string
+    {
+        $text = Child::hoursOutsideOpening($child->drop_off_time, $child->pick_up_time, $child->classroom);
+
+        return $text === null ? null : lcfirst(rtrim($text, '.'));
     }
 
     private function nameOf(Child $child): string
