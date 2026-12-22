@@ -952,6 +952,27 @@ class User extends Authenticatable
         return filled($this->kiosk_pin_hash);
     }
 
+    /**
+     * A PIN on file that the keypads no longer take (23 Dec 2026: staff PINs
+     * went from six digits to four). The office sets a new one.
+     */
+    public function kioskPinNeedsReset(): bool
+    {
+        $length = $this->kiosk_pin_length !== null ? (int) $this->kiosk_pin_length : \App\Console\Commands\KioskDuplicatePins::OLD_STAFF_LENGTH;
+
+        return $this->hasKioskPin() && $length !== (int) config('kiosk.staff_pin_length');
+    }
+
+    /** "Set", "Not set", or the old PIN that needs replacing — for the Staff pages. */
+    public function kioskPinState(): string
+    {
+        return match (true) {
+            ! $this->hasKioskPin() => 'none',
+            $this->kioskPinNeedsReset() => 'old',
+            default => 'set',
+        };
+    }
+
     public function kioskIsLocked(): bool
     {
         return $this->kiosk_locked_until !== null && $this->kiosk_locked_until->isFuture();

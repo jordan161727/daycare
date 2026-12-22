@@ -81,7 +81,7 @@ class StaffCardController extends Controller
         // The length is the clock's and the room tablets' (QA K1, 16 Nov
         // 2026): a PIN set here at a length the keypads do not submit at is
         // a PIN nobody can key.
-        $length = (int) config('kiosk.pin_length');
+        $length = (int) config('kiosk.staff_pin_length');
 
         // Back to this person's page with the Time clock open, whatever page
         // sent the form and whether it was refused or saved (QA, 15 Dec 2026).
@@ -103,6 +103,14 @@ class StaffCardController extends Controller
                 function (string $attribute, mixed $value, \Closure $fail) use ($staff) {
                     if (User::kioskPinTaken((string) $value, $staff)) {
                         $fail('Somebody else already uses that PIN. Pick different digits.');
+
+                        return;
+                    }
+                    // Staff PINs and room codes are both four digits since 23 Dec
+                    // 2026: a PIN that is also a room's tablet code would let
+                    // anyone who knows the code clock in as this person.
+                    if (app(\App\Services\CentreSettings::class)->roomForTabletCode((string) $value) !== null) {
+                        $fail('That is a room tablet’s code. Pick different digits.');
                     }
                 },
             ],

@@ -59,13 +59,14 @@ class KioskDuplicatePins extends Command
 
         $this->newLine();
         $length = (int) config('kiosk.pin_length');
+        $staffLength = (int) config('kiosk.staff_pin_length');
 
         if ($wrongLength->isEmpty()) {
-            $this->info("Every PIN is {$length} digits.");
+            $this->info("Every staff PIN is {$staffLength} digits and every parent PIN {$length}.");
         } else {
-            $this->warn($wrongLength->count().' '.str('PIN')->plural($wrongLength->count())." cannot be keyed: the kiosks take {$length} digits.");
+            $this->warn($wrongLength->count().' '.str('PIN')->plural($wrongLength->count())." cannot be keyed: staff PINs are {$staffLength} digits, parent PINs {$length}.");
             $this->table(['Who', 'ID', 'Name', 'Email', 'Role', 'PIN length'], $wrongLength->map(fn (array $p) => [$p['kind'], $p['id'], $p['name'], $p['email'], $p['role'], $p['length']])->all());
-            $this->line("Give each of them a new {$length}-digit PIN (staff: Teachers → the person → Clock PIN → Replace).");
+            $this->line("Give each of them a new PIN of the right length (staff: Staff → the person → Time clock → Set PIN).");
         }
 
         return $groups->isEmpty() && $wrongLength->isEmpty() ? self::SUCCESS : self::FAILURE;
@@ -85,13 +86,17 @@ class KioskDuplicatePins extends Command
             ->map(fn (Collection $group) => $group->sortBy('name')->values());
     }
 
-    /** Everybody whose PIN is not config('kiosk.pin_length') digits. */
+    /**
+     * Everybody whose PIN the keypads cannot take: staff against
+     * config('kiosk.staff_pin_length'), parents against
+     * config('kiosk.pin_length') (separate since 23 Dec 2026).
+     */
     public static function wrongLength(): Collection
     {
-        $length = (int) config('kiosk.pin_length');
+        $want = fn (array $p) => (int) config($p['kind'] === 'Staff' ? 'kiosk.staff_pin_length' : 'kiosk.pin_length');
 
         return static::everyone()
-            ->reject(fn (array $p) => $p['length'] === $length)
+            ->reject(fn (array $p) => $p['length'] === $want($p))
             ->sortBy('name')
             ->values();
     }

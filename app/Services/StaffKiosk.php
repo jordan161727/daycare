@@ -195,7 +195,7 @@ class StaffKiosk
     }
 
     /**
-     * A staff PIN, config('kiosk.pin_length') digits.
+     * A staff PIN, config('kiosk.staff_pin_length') digits.
      *
      * Short enough to key in with a queue behind you, which is only defensible
      * because of the limits on the routes — see the kiosk limiters in

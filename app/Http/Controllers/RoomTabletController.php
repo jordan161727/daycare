@@ -50,7 +50,7 @@ class RoomTabletController extends Controller
         return view('room.kiosk', [
             'device' => $this->pairedDevice($request),
             // From config/kiosk.php (QA K1 and K3, 16 Nov 2026).
-            'pinLength' => (int) config('kiosk.pin_length'),
+            'pinLength' => (int) config('kiosk.staff_pin_length'),
             'codeLength' => (int) config('kiosk.room_code_length'),
             'idleSeconds' => (int) config('kiosk.idle_clear_seconds'),
         ]);
@@ -70,7 +70,7 @@ class RoomTabletController extends Controller
         $data = $request->validate([
             'card' => ['nullable', 'string', 'max:120'],
             // The staff PIN's length, the clock's (QA K1, 16 Nov 2026).
-            'pin' => ['nullable', 'digits:'.(int) config('kiosk.pin_length')],
+            'pin' => ['nullable', 'digits:'.(int) config('kiosk.staff_pin_length')],
         ]);
 
         $device = $this->pairedDevice($request);
@@ -214,7 +214,7 @@ class RoomTabletController extends Controller
         abort_unless(config('daycare.kiosk.enabled'), 404);
 
         $data = $request->validate([
-            'admin_pin' => ['required', 'digits:'.(int) config('kiosk.pin_length')],
+            'admin_pin' => ['required', 'digits:'.(int) config('kiosk.staff_pin_length')],
         ]);
 
         $device = $this->pairedDevice($request);

@@ -19,6 +19,8 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <!-- Tests never follow the developer's .env APP_URL (an https one turned HSTS on everywhere). -->
+        <env name="APP_URL" value="http://localhost" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
@@ -37,6 +39,8 @@
         <env name="LOG_CHANNEL" value="null" force="true"/>
         <!-- Tests never text anyone, whatever .env says (Twilio, 9 Dec 2026). -->
         <env name="DAYCARE_SMS_DRIVER" value="log" force="true"/>
+        <!-- Staff PINs are 4 digits in the app (23 Dec 2026); the suite was written with 6; StaffPinFourDigitsTest checks 4. -->
+        <env name="KIOSK_STAFF_PIN_LENGTH" value="6" force="true"/>
         <env name="TWILIO_ACCOUNT_SID" value="" force="true"/>
         <env name="TWILIO_API_KEY_SID" value="" force="true"/>
         <env name="TWILIO_API_KEY_SECRET" value="" force="true"/>

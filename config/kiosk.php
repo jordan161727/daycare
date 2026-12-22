@@ -30,6 +30,16 @@ return [
     'pin_length' => (int) env('KIOSK_PIN_LENGTH', 6),
 
     /*
+     * Staff PINs only (Jordan, 23 Dec 2026): four digits at the front door,
+     * the room tablets and the director's PIN at a tablet's gear. Parents
+     * keep pin_length above. Chosen knowing the trade-off in the note above;
+     * wrong tries are still throttled (throttle:kiosk). A staff PIN of
+     * another length stops working and is listed by kiosk:duplicate-pins
+     * and on the Staff page, for the office to set a new one.
+     */
+    'staff_pin_length' => (int) env('KIOSK_STAFF_PIN_LENGTH', 4),
+
+    /*
      * The room code behind the room tablet's gear, set in Settings → Rooms &
      * hours. Shorter than a PIN on purpose, so a code keyed at the door can
      * never be somebody's PIN; if the two lengths are ever set equal, the

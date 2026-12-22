@@ -95,7 +95,7 @@
                             <span class="av" style="background: #e0e7ff; color: #3730a3; width: 30px; height: 30px;" title="{{ $person->name }} — badge {{ $ini($person) }}">{{ $ini($person) }}</span>
                             <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
                                 <span style="font-weight: 600; font-size: 14px;">{{ $person->distinctName() }}</span>
-                                <span style="font-size: 12px;" class="muted">{{ $person->jobRoleOrLegacy() ?? 'Administrator' }} · <span data-admin-pin="{{ $person->hasKioskPin() ? 'set' : 'none' }}">{{ $person->hasKioskPin() ? 'Kiosk PIN set' : 'No kiosk PIN' }}</span></span>
+                                <span style="font-size: 12px;" class="muted">{{ $person->jobRoleOrLegacy() ?? 'Administrator' }} · <span data-admin-pin="{{ $person->kioskPinState() }}" @if($person->kioskPinNeedsReset()) style="color: #b45309; font-weight: 600;" @endif>{{ ['set' => 'Kiosk PIN set', 'none' => 'No kiosk PIN', 'old' => 'Old PIN — set a new one'][$person->kioskPinState()] }}</span></span>
                             </span>
                             <span style="width: 9px; height: 9px; border-radius: 50%; background: {{ $st['dot'] }}; flex: none;" title="{{ $st['text'] }}" data-status-dot="{{ $st['key'] }}"></span>
                         </a>
@@ -114,7 +114,7 @@
                             <span class="av" style="background: #fdecd6; color: #9a4b0b; width: 30px; height: 30px;" title="{{ $person->name }} — badge {{ $ini($person) }}">{{ $ini($person) }}</span>
                             <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
                                 <span style="font-weight: 600; font-size: 14px;">{{ $person->distinctName() }}</span>
-                                <span style="font-size: 12px;" class="muted">{{ $person->employmentLabel() }} · Kitchen · <span data-kitchen-pin="{{ $person->hasKioskPin() ? 'set' : 'none' }}">{{ $person->hasKioskPin() ? 'Kiosk PIN set' : 'No kiosk PIN' }}</span></span>
+                                <span style="font-size: 12px;" class="muted">{{ $person->employmentLabel() }} · Kitchen · <span data-kitchen-pin="{{ $person->kioskPinState() }}" @if($person->kioskPinNeedsReset()) style="color: #b45309; font-weight: 600;" @endif>{{ ['set' => 'Kiosk PIN set', 'none' => 'No kiosk PIN', 'old' => 'Old PIN — set a new one'][$person->kioskPinState()] }}</span></span>
                             </span>
                             <span style="width: 9px; height: 9px; border-radius: 50%; background: {{ $st['dot'] }}; flex: none;" title="{{ $st['text'] }}" data-status-dot="{{ $st['key'] }}"></span>
                         </a>
@@ -227,7 +227,7 @@
                         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px;">
                             <div style="display: flex; justify-content: space-between;"><span class="muted">Staff ID</span><b>{{ $selected->staffId() }}</b></div>
                             <div style="display: flex; justify-content: space-between;"><span class="muted">Card</span><b>{{ $selected->hasCard() ? 'Issued '.$selected->card_issued_at?->format('M j, Y') : 'Not issued' }}</b></div>
-                            <div style="display: flex; justify-content: space-between;"><span class="muted">{{ (int) config('kiosk.pin_length') }}-digit PIN</span><b>{{ $selected->hasKioskPin() ? 'Set' : 'Not set' }}@if($selected->kioskIsLocked()) <span class="pill bad">Locked</span>@endif</b></div>
+                            <div style="display: flex; justify-content: space-between;"><span class="muted">{{ (int) config('kiosk.staff_pin_length') }}-digit PIN</span><b data-pin-state="{{ $selected->kioskPinState() }}">{{ ['set' => 'Set', 'none' => 'Not set', 'old' => 'Old '.(int) $selected->kiosk_pin_length.'-digit PIN — set a new one'][$selected->kioskPinState()] }}@if($selected->kioskIsLocked()) <span class="pill bad">Locked</span>@endif</b></div>
                         </div>
                         @if($cardReady)
                             <div style="display: flex; gap: 12px; align-items: flex-start;">
@@ -243,7 +243,7 @@
                             <button type="button" class="btn sm" @click="pinForm = ! pinForm">{{ $selected->hasKioskPin() ? 'Reset PIN' : 'Set PIN' }}</button>
                         </div>
                         {{-- The clock's PIN length, not a written 4 (QA K1, 16 Nov 2026). --}}
-                        @php($pinLength = (int) config('kiosk.pin_length'))
+                        @php($pinLength = (int) config('kiosk.staff_pin_length'))
                         <div x-show="pinForm" x-cloak class="side-form" data-pin-form>
                             <label class="fld"><span class="lbl">New PIN</span><input class="inp" form="pin-form" type="password" name="kiosk_pin" inputmode="numeric" maxlength="{{ $pinLength }}" required style="width: 90px; text-align: center; letter-spacing: .3em;" placeholder="{{ str_repeat('•', $pinLength) }}"></label>
                             <label class="fld"><span class="lbl">Again</span><input class="inp" form="pin-form" type="password" name="kiosk_pin_confirmation" inputmode="numeric" maxlength="{{ $pinLength }}" required style="width: 90px; text-align: center; letter-spacing: .3em;" placeholder="{{ str_repeat('•', $pinLength) }}"></label>

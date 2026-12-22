@@ -61,9 +61,11 @@ class KioskHardeningTest extends TestCase
 
     public function test_K1_the_lengths_live_in_config(): void
     {
-        // One length for every PIN, staff and parent; the room code its own.
+        // Parents' PINs and staff PINs have their own lengths since 23 Dec
+        // 2026 (staff 4 in the app; phpunit.xml holds the suite at 6, see
+        // StaffPinFourDigitsTest); the room code its own.
         $this->assertSame(6, config('kiosk.pin_length'));
-        $this->assertNull(config('kiosk.staff_pin_length'));
+        $this->assertSame(6, config('kiosk.staff_pin_length'));
         $this->assertNull(config('kiosk.parent_pin_length'));
         $this->assertSame(4, config('kiosk.room_code_length'));
         $this->assertSame(15, config('kiosk.idle_clear_seconds'));
@@ -76,7 +78,7 @@ class KioskHardeningTest extends TestCase
     public function test_K1_pin_length_six_and_four_drive_every_kiosk(): void
     {
         foreach ([6 => ['482193', '4821'], 4 => ['4821', '482193']] as $length => [$good, $wrong]) {
-            config(['kiosk.pin_length' => $length]);
+            config(['kiosk.pin_length' => $length, 'kiosk.staff_pin_length' => $length]);
             User::query()->update(['kiosk_pin_index' => null, 'kiosk_pin_hash' => null]);
             Person::query()->update(['pin_index' => null, 'pin_hash' => null]);
             $this->teacher('Lana '.$length, $good);
@@ -102,10 +104,10 @@ class KioskHardeningTest extends TestCase
         }
     }
 
-    /** Changing the length to five changes both staff screens and the server. */
+    /** Changing the staff length to five changes both staff screens and the server. */
     public function test_K1_a_five_digit_staff_pin_is_what_the_clock_and_tablet_take(): void
     {
-        config(['kiosk.pin_length' => 5]);
+        config(['kiosk.staff_pin_length' => 5]);
         $teacher = $this->teacher('Lana Ortiz', '48215');
 
         $this->pair($this->door);
@@ -664,7 +666,7 @@ class KioskHardeningTest extends TestCase
         $this->assertStringContainsString('Lana Ortiz', $out);
         $this->assertStringContainsString('Amira Haddad', $out);
         $this->assertStringContainsString('Parent', $out);
-        $this->assertStringContainsString('1 PIN cannot be keyed: the kiosks take 6 digits.', $out);
+        $this->assertStringContainsString('1 PIN cannot be keyed: staff PINs are 6 digits, parent PINs 6.', $out);
         $this->assertStringContainsString('Evana Roy', $out);
         $this->assertStringNotContainsString('481902', $out, 'the report printed a PIN');
         $this->assertStringNotContainsString('555555', $out, 'the report printed a PIN');

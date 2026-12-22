@@ -101,7 +101,7 @@
             <div>
                 <dt class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Clock PIN</dt>
                 <dd>
-                    {{ $teacher->hasKioskPin() ? 'Set' : 'Not set' }}
+                    {{ ['set' => 'Set', 'none' => 'Not set', 'old' => 'Old PIN — set a new one'][$teacher->kioskPinState()] }}
                     @if($teacher->kioskIsLocked())
                         <span class="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">Locked</span>
                     @endif
@@ -161,7 +161,7 @@
         {{-- The fallback, for the morning the card is in a coat at home. --}}
         <form method="POST" action="{{ route('staff.card.pin', $teacher) }}" class="md:border-l md:border-slate-100 md:pl-5 md:dark:border-white/10">
             @csrf
-            @php($pinLength = (int) config('kiosk.pin_length')) {{-- QA K1, 16 Nov 2026: the clock's length, not a written 4. --}}
+            @php($pinLength = (int) config('kiosk.staff_pin_length')) {{-- QA K1, 16 Nov 2026: the clock's length, not a written 4. --}}
             <p class="text-xs font-semibold uppercase tracking-wide text-slate-400">{{ $pinLength }}-digit clock PIN</p>
             <div class="mt-2 flex flex-wrap items-end gap-2">
                 <label>
