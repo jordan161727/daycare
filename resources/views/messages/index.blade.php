@@ -117,12 +117,16 @@
                         </div>
                         <div style="display: flex; gap: 10px; align-items: flex-end;">
                             <textarea class="inp ta" rows="2" :placeholder="'Reply to ' + current.first + '…'" style="flex: 1;" aria-label="Reply" x-model="reply" @keydown.enter.meta="send()" @keydown.enter.ctrl="send()"></textarea>
-                            <button type="button" class="btn pri" style="min-height: 44px;" :disabled="busy || (! reply.trim() && ! att.reply.length)" @click="send()" x-text="busy ? 'Sending…' : 'Send'"></button>
+                            {{-- Urgent on a reply (Jordan, 23 Dec 2026): as on a new message, the app and a text to every parent with Texts ticked. --}}
+                            <button type="button" class="urg" style="min-height: 44px;" :class="replyUrgent ? 'on' : ''" role="switch" :aria-checked="replyUrgent ? 'true' : 'false'" @click="replyUrgent = ! replyUrgent" data-reply-urgent title="Also texts every parent with Texts ticked">
+                                <span class="urg-sw"><i></i></span>Urgent
+                            </button>
+                            <button type="button" class="btn pri" style="min-height: 44px;" :disabled="busy || (! reply.trim() && ! att.reply.length)" @click="send()" x-text="busy ? 'Sending…' : (replyUrgent ? 'Send urgent' : 'Send')"></button>
                         </div>
                         <p x-show="error" x-cloak style="margin: 0; font-size: 13px; color: #be123c;" x-text="error"></p>
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
                             <div style="display: flex; gap: 6px;"><button type="button" class="btn sm polb" :disabled="! reply.trim() || busy" @click="polish('reply')">✨ Polish</button><button type="button" class="btn sm" @click="pick('reply', 'photo')">📷 Photo</button><button type="button" class="btn sm" @click="pick('reply', 'video')">🎥 Video</button></div>
-                            <span style="font-size: 12px;" class="muted" x-text="current.line"></span>
+                            <span style="font-size: 12px;" class="muted" x-text="replyUrgent ? 'Urgent: shows in the app and is texted to every parent with Texts ticked' : current.line" data-reply-line></span>
                         </div>
                     </div>
                     <div x-show="! current.canReply" style="padding: 14px 16px; border-top: 1px solid #e7e9f0; font-size: 13px;" class="muted" x-text="current.noReplyTxt"></div>
@@ -300,6 +304,7 @@ function messagesPage(opts) { return {
     tab: 'all',
     search: '',
     reply: '',
+    replyUrgent: false,
     // One key per draft: a second click can't send it twice (see SendOnce).
     replyKey: window.sendKey ? window.sendKey() : '',
     newKey: window.sendKey ? window.sendKey() : '',
@@ -346,6 +351,7 @@ function messagesPage(opts) { return {
             this.current = await response.json();
             this.view = 'thread';
             this.reply = '';
+            this.replyUrgent = false;
             this.att.reply = [];
             this.pol.which = null;
             const t = this.threads.find(x => x.id === id);
@@ -362,12 +368,13 @@ function messagesPage(opts) { return {
         this.busy = true;
         this.error = '';
         try {
-            const response = await window.postJson(this.urls.show + '/' + this.current.id + '/reply', {body: this.reply.trim() || null, media: this.att.reply, _idem: this.replyKey});
+            const response = await window.postJson(this.urls.show + '/' + this.current.id + '/reply', {body: this.reply.trim() || null, media: this.att.reply, urgent: this.replyUrgent, _idem: this.replyKey});
             const data = await response.json().catch(() => ({}));
             if (! response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] || data.message || 'Could not send.');
             this.current = data;
             this.replyKey = window.sendKey ? window.sendKey() : '';
             this.reply = '';
+            this.replyUrgent = false;
             this.att.reply = [];
             this.pol.which = null;
             const t = this.threads.find(x => x.id === data.id);

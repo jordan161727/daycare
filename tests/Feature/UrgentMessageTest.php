@@ -183,4 +183,36 @@ class UrgentMessageTest extends TestCase
         $this->send(['urgent' => true])->assertOk()->assertJson(['summary' => '2 delivered · 1 skipped']);
         $this->assertCount(2, $this->texts);
     }
+
+    /**
+     * Urgent on a reply too (Jordan, 23 Dec 2026): the switch beside Send in
+     * a conversation, and the same delivery as an urgent new message.
+     */
+    public function test_a_reply_can_be_urgent_and_is_texted_like_a_new_urgent_message(): void
+    {
+        $this->send()->assertOk();
+        $thread = Message::sole()->thread_id;
+        $this->assertSame([], $this->texts);
+
+        $this->actingAs($this->admin)->get(route('messages.index'))->assertOk()
+            ->assertSee('data-reply-urgent', false)
+            ->assertSee('urgent: this.replyUrgent', false);
+
+        // An ordinary reply is not urgent.
+        $this->actingAs($this->admin)->postJson(route('messages.reply', $thread), ['body' => 'Any news?'])->assertOk();
+        $this->assertFalse(Message::latest('id')->first()->urgent);
+        $sentBefore = count($this->texts);
+
+        // Urgent: Ana and Jorge texted with URGENT:, Luis (restricted) never.
+        $data = $this->actingAs($this->admin)->postJson(route('messages.reply', $thread), ['body' => 'Please call the office now.', 'urgent' => true])->assertOk()->json();
+        $texts = array_slice($this->texts, $sentBefore);
+        $this->assertSame(['+17165550101', '+17165550102'], array_column($texts, 'to'));
+        $this->assertStringStartsWith('URGENT: Please call the office now.', $texts[0]['body']);
+
+        $message = Message::latest('id')->first();
+        $this->assertTrue($message->urgent);
+        $this->assertSame($thread, $message->thread_id, 'the reply stays in the same conversation');
+        $this->assertSame(['Luis Rivera'], array_column($message->skipped, 'name'));
+        $this->assertTrue(end($data['msgs'])['urgent']);
+    }
 }

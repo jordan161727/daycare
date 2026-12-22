@@ -95,7 +95,20 @@ class MessageController extends Controller
             'media' => ['nullable', 'array', 'max:6'],
             'media.*.path' => ['required', 'string', 'starts_with:messages/media/'],
             'media.*.kind' => ['required', Rule::in(['photo', 'video'])],
+            // Urgent on a reply too (Jordan, 23 Dec 2026): as on a new message.
+            'urgent' => ['nullable', 'boolean'],
         ]);
+
+        // Urgent: the app and a text to every parent with Texts ticked, as a
+        // new urgent message does; it reaches the family if either does.
+        if ($request->boolean('urgent')) {
+            if (! $this->messaging->reachableByApp($thread->child) && ! $this->messaging->reachable($thread->child)) {
+                return response()->json(['message' => Messaging::nobodyFor($thread->child), 'error' => 'no_reachable_recipients'], 422);
+            }
+            $this->messaging->sendToFamily($thread->child, $thread->kind, $data['body'] ?? null, $this->attachments($data['media'] ?? []), $request->user(), Messaging::VIA_APP, true);
+
+            return response()->json($this->messaging->payload($thread->fresh(), $request->user()));
+        }
 
         // Texts as before; a family nobody can text but whose App parent has
         // joined (an invite code, no cell — 27 Nov 2026) hears by the app.
