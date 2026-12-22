@@ -54,7 +54,8 @@ class AdminAccessRemovalTest extends TestCase
 
         // The record now offers the choice, with the confirm.
         $html = $this->actingAs($this->owner)->get(route('staff.show', [$this->tess, 'tab' => 'details']))->assertOk()->getContent();
-        $this->assertStringContainsString('value="director" data-director-box data-was="1"', $html);
+        // The Role select asks before an admin moves to a non-admin Role (23 Dec 2026).
+        $this->assertStringContainsString('data-job-role data-was-admin="1"', $html);
         $this->assertStringContainsString('Remove Teacher Tess (test)’s admin access?', $html);
 
         // Not without the confirm…

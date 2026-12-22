@@ -157,8 +157,18 @@ class TeacherController extends Controller
             $data['must_change_password'] = true;
         }
 
-        $teacher = User::create($data);
-        \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user());
+        // The Role decides access (Jordan, 23 Dec 2026); older forms send boxes.
+        // One transaction, so a Role that is refused leaves no account behind.
+        $teacher = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $request, $loginType) {
+            $teacher = User::create($data);
+            if ($request->boolean('access_from_role')) {
+                \App\Services\StaffRoles::applyJobRole($teacher, $teacher->job_role, $request->user());
+            } else {
+                \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user());
+            }
+
+            return $teacher;
+        });
 
         // Land on the new person's page in the Staff module (the sidebar's
         // Staff), not the older roster at /teachers — 26 Oct 2026.
@@ -196,7 +206,11 @@ class TeacherController extends Controller
         $loginType = $this->pullLoginType($data);
         \Illuminate\Support\Facades\DB::transaction(function () use ($teacher, $data, $loginType, $request) {
             $teacher->update($data);
-            \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+            if ($request->boolean('access_from_role')) {
+                \App\Services\StaffRoles::applyJobRole($teacher, $teacher->job_role, $request->user(), $request->boolean('confirm_remove_admin'));
+            } else {
+                \App\Services\StaffRoles::applyForm($teacher, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+            }
         });
 
         return redirect()->route('staff.show', $teacher)->with('success', 'Teacher account updated successfully.');

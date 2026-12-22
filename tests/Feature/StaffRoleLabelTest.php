@@ -73,8 +73,8 @@ class StaffRoleLabelTest extends TestCase
         $this->assertStringContainsString('Role not set · FT · Infant', $html);
         $this->assertStringNotContainsString('>Teacher · FT', $html);
         // …and the Role select has nothing chosen, so it says "Not set" too.
-        $this->assertMatchesRegularExpression('/name="job_role">\s*<option value="">Not set<\/option>/', $html);
-        $this->assertDoesNotMatchRegularExpression('/name="job_role">(?:(?!<\/select>).)*selected/s', $html);
+        $this->assertMatchesRegularExpression('/name="job_role"[^>]*>\s*<option value="">Not set<\/option>/', $html);
+        $this->assertDoesNotMatchRegularExpression('/name="job_role"[^>]*>(?:(?!<\/select>).)*selected/s', $html);
 
         $infant->update(['job_role' => 'Assistant']);
         $html = $this->actingAs($admin)->get(route('staff.show', $infant))->assertOk()->getContent();

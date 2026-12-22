@@ -257,8 +257,14 @@ class StaffKiosk
         $here = $status['room'] ?? null;
         $back = $status['last_room'] ?? null;
 
+        // Kitchen staff and administrators have no room to pick (Jordan, 23 Dec
+        // 2026): their PIN clocks them straight in, to the Kitchen or Admin.
+        $straightTo = StaffRoles::clocksInAt($user);
+
         return match ($this->clock->state($user, today()->toDateString())) {
-            TimeClock::OFF => [
+            TimeClock::OFF => $straightTo ? [
+                ['action' => 'clock_in', 'label' => 'Clock In', 'tone' => 'go', 'hint' => 'Straight to '.StaffPresence::areaLabel($straightTo), 'picks_room' => false, 'place' => $straightTo, 'auto' => true],
+            ] : [
                 // The room picker follows (HANDOFF §5.2 step 4): the punch and
                 // the room check-in are made together by the tile they pick.
                 ['action' => 'clock_in', 'label' => 'Clock In', 'tone' => 'go', 'hint' => 'Next: pick the room you’re going to', 'picks_room' => true],

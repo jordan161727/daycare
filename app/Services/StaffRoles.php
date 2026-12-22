@@ -338,6 +338,108 @@ class StaffRoles
         }
     }
 
+    /** Roles that make a classroom teacher (Jordan, 23 Dec 2026). */
+    public const TEACHING_JOBS = ['Lead Teacher', 'Assistant', 'Floater', 'Substitute'];
+
+    /**
+     * What a Role on the staff form gives (Jordan, 23 Dec 2026), which
+     * replaced the "Works as" boxes:
+     *  - a teaching Role: a classroom teacher, nothing else. Chores is not a
+     *    person — any teacher does chores for a few minutes, picked as a
+     *    place on the room tablet.
+     *  - Kitchen: a Kitchen-only login, clocked in at the door with no room.
+     *  - Director: admin access, the director's own (Settings and all).
+     *  - Administrator: admin access, the office's.
+     * Null for "Not set": the form leaves access as it is.
+     */
+    public static function accessForJob(?string $job): ?string
+    {
+        return match (true) {
+            in_array($job, self::TEACHING_JOBS, true) => 'teacher',
+            $job === 'Kitchen' || $job === 'Cook' => 'kitchen',
+            $job === 'Director' => 'director',
+            $job === 'Administrator' => 'office',
+            default => null,
+        };
+    }
+
+    /**
+     * Apply the Role the staff form sent: access follows it (23 Dec 2026).
+     * Admin access goes through LoginTypes as before — given only by the
+     * director, its removal confirmed, never the last director or admin.
+     * "Not set" changes nothing, so a record saved without a Role keeps
+     * whatever access it has.
+     */
+    public static function applyJobRole(User $staff, ?string $job, User $by, bool $confirmed = false): void
+    {
+        abort_unless($by->isAdmin(), 403, 'Only an administrator can change what staff work as.');
+
+        $access = self::accessForJob($job);
+        if ($access === null) {
+            return;
+        }
+
+        $before = self::allowedFor($staff->refresh());
+        $types = app(LoginTypes::class);
+
+        if ($access === 'director' || $access === 'office') {
+            $refuse = fn (string $why) => throw ValidationException::withMessages(['job_role' => $why]);
+            if (! $staff->isAdminAccount()) {
+                if (! LoginTypes::canGrantDirector($by)) {
+                    $refuse('Only the director can make someone a Director or Administrator.');
+                }
+                $types->apply($staff, 'director', $by, $confirmed);
+                $staff->refresh();
+            }
+
+            // Director is the owner's login; Administrator is the office's.
+            $loginType = $access === 'director' ? 'director' : null;
+            if ($staff->isOwner() !== ($access === 'director')) {
+                if (! LoginTypes::canGrantDirector($by)) {
+                    $refuse('Only the director can change a Director or Administrator.');
+                }
+                $staff->forceFill(['login_type' => $loginType])->save();
+            }
+            $staff->forceFill(['base_role' => null])->save();
+        } else {
+            // Admin access taken away here is confirmed on the form first.
+            $types->apply($staff, $access === 'kitchen' ? 'kitchen' : 'teacher', $by, $confirmed);
+            $staff->refresh();
+            if (! $staff->isAdminAccount()) {
+                $staff->forceFill(['login_type' => $access === 'kitchen' ? 'kitchen' : null])->save();
+            }
+        }
+
+        $staff->refresh();
+        // Never leave the centre without a director. The Role is saved before
+        // this runs, so the check is on the outcome; the caller's transaction
+        // undoes the whole save.
+        if (! User::query()->where('role', 'admin')->get()->contains(fn (User $u) => $u->isOwner())) {
+            throw ValidationException::withMessages(['job_role' => $staff->name.' is the last director. Make someone else Director first.']);
+        }
+
+        $staff->forceFill(['allowed_roles' => self::normalize($staff, [])])->save();
+        $after = self::allowedFor($staff->refresh());
+
+        if ($after !== $before) {
+            AuditTrail::record('roles_changed', $staff->name.' may now work as '.implode(', ', array_map(fn ($r) => self::label($r), $after)).' (Role: '.$job.')', $staff, $staff->name, ['roles' => $after, 'was' => $before, 'job_role' => $job], $by);
+        }
+    }
+
+    /**
+     * Where the front door clocks this person in without asking for a room
+     * (23 Dec 2026): Kitchen staff to the Kitchen, administrators to Admin.
+     * Null for everyone else, who picks a room as before.
+     */
+    public static function clocksInAt(User $user): ?string
+    {
+        if ($user->isAdminAccount()) {
+            return 'admin';
+        }
+
+        return $user->baseRole() === 'kitchen' ? 'kitchen' : null;
+    }
+
     /**
      * Bring every account's allowed_roles to today's form (the migrations'
      * step, and a test's): only chores, kitchen and director, in step with

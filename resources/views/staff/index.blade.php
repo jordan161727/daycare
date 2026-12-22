@@ -102,6 +102,25 @@
                     @endforeach
                 </div>
             @endif
+            {{-- Kitchen (Jordan, 23 Dec 2026): on the team, not on the
+                 schedule; their PIN clocks them in at the door. --}}
+            @if($kitchen->isNotEmpty())
+                <div style="border-top: 1px solid #f0f1f5; margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 2px;" data-kitchen-list>
+                    <span class="lbl" style="padding: 0 8px 4px;">Kitchen</span>
+                    @foreach($kitchen as $person)
+                        @php($st = $statuses[$person->id])
+                        <a href="{{ route('staff.show', [$person, 'tab' => $tab]) }}" class="srow {{ $selected?->id === $person->id ? 'on' : '' }}"
+                           x-show="matches(@js(strtolower($person->name.' kitchen cook '.$person->jobRole())))" data-staff-row="{{ $person->id }}" data-kitchen-row>
+                            <span class="av" style="background: #fdecd6; color: #9a4b0b; width: 30px; height: 30px;" title="{{ $person->name }} — badge {{ $ini($person) }}">{{ $ini($person) }}</span>
+                            <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+                                <span style="font-weight: 600; font-size: 14px;">{{ $person->distinctName() }}</span>
+                                <span style="font-size: 12px;" class="muted">{{ $person->employmentLabel() }} · Kitchen · <span data-kitchen-pin="{{ $person->hasKioskPin() ? 'set' : 'none' }}">{{ $person->hasKioskPin() ? 'Kiosk PIN set' : 'No kiosk PIN' }}</span></span>
+                            </span>
+                            <span style="width: 9px; height: 9px; border-radius: 50%; background: {{ $st['dot'] }}; flex: none;" title="{{ $st['text'] }}" data-status-dot="{{ $st['key'] }}"></span>
+                        </a>
+                    @endforeach
+                </div>
+            @endif
             @if($offSchedule->isNotEmpty())
                 <div style="border-top: 1px solid #f0f1f5; margin-top: 8px; padding: 10px 8px 2px; display: flex; flex-direction: column; gap: 6px;" data-off-schedule>
                     <span class="lbl">Not on the schedule</span>
@@ -140,9 +159,10 @@
 
             {{-- ======== Details ======== --}}
             @if($tab === 'details')
-            {{-- Unticking Director on an admin asks first (QA B-34). --}}
+            {{-- Moving an admin to a non-admin Role asks first (QA B-34; the
+                 Role decides access since 23 Dec 2026). "Not set" keeps access. --}}
             <form method="POST" action="{{ route('staff.update', $selected) }}" style="padding: 20px 22px 24px; display: flex; flex-direction: column; gap: 16px;" data-details-form
-                  onsubmit="const d = this.querySelector('[data-director-box]'); if (! d || d.dataset.was !== '1' || d.checked) return true; if (! confirm(d.dataset.removeConfirm)) return false; this.querySelector('[data-confirm-remove-admin]').value = '1'; return true;">
+                  onsubmit="const r = this.querySelector('[data-job-role]'); if (! r || r.dataset.wasAdmin !== '1' || r.value === '' || r.value === 'Director' || r.value === 'Administrator') return true; if (! confirm(r.dataset.removeConfirm)) return false; this.querySelector('[data-confirm-remove-admin]').value = '1'; return true;">
                 @csrf @method('PUT')
                 <div class="sec" style="padding: 18px;">
                     <div class="sech"><h2 style="font-size: 14px;">Contact</h2></div>
@@ -164,41 +184,28 @@
                                 <option value="">Not set</option>
                                 @foreach(StaffRule::EMPLOYMENT as $type)<option value="{{ $type }}" @selected(old('employment', StaffRule::employmentType($selected->employment)) === $type)>{{ StaffRule::EMPLOYMENT_LABELS[$type] }}</option>@endforeach
                             </select></label>
-                        <label class="fld"><span class="lbl">Role</span>
-                            <select class="inp" name="job_role">
-                                <option value="">Not set</option>
-                                @foreach(\App\Models\User::JOB_ROLES as $option)<option value="{{ $option }}" @selected(old('job_role', $selected->jobRoleOrLegacy()) === $option)>{{ $option }}</option>@endforeach
-                            </select></label>
-                        {{-- What they work as (17 Dec 2026, App\Services\StaffRoles).
-                             Classroom teacher is the account's base; Chores,
-                             Kitchen and Director are the workspaces they may
-                             pick at sign-in (users.allowed_roles, the one
-                             source). Director is admin access: only the
-                             director sees its box, and unticking it on an
-                             admin asks first (QA B-34). --}}
+                        {{-- The Role decides access (Jordan, 23 Dec 2026; it replaced
+                             the "Works as" boxes): a teaching Role is a classroom
+                             teacher, Kitchen a Kitchen-only login clocked in at the
+                             door, Director / Administrator admin access — only the
+                             director gives or takes that away, and taking it away
+                             asks first (QA B-34). "Not set" leaves access as it is. --}}
                         @php($canGrantDirector = \App\Services\LoginTypes::canGrantDirector(auth()->user()))
-                        @php($ticked = old('allowed_roles_sent') ? (array) old('allowed_roles', []) : $selected->allowedRoles())
-                        @php($classroomOn = old('allowed_roles_sent') ? (bool) old('classroom_teacher') : \App\Services\StaffRoles::isClassroomTeacher($selected))
-                        <div class="fld" style="grid-column: 1 / -1;" data-allowed-roles><span class="lbl">Works as</span>
-                            <input type="hidden" name="allowed_roles_sent" value="1">
-                            <span style="display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 0;">
-                                <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="classroom_teacher" value="1" data-classroom-box @checked($classroomOn)> Classroom teacher</label>
-                                @foreach(['chores' => 'Chores', 'kitchen' => 'Kitchen'] as $value => $label)
-                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="allowed_roles[]" value="{{ $value }}" @checked(in_array($value, $ticked, true))> {{ $label }}</label>
+                        @php($wasAdmin = $selected->isAdminAccount())
+                        <label class="fld"><span class="lbl">Role</span>
+                            <select class="inp" name="job_role" data-job-role data-was-admin="{{ $wasAdmin ? '1' : '0' }}"
+                                    data-remove-confirm="{{ $selected->is(auth()->user()) ? 'This removes YOUR OWN admin access: you lose Settings and the director pages as soon as you save. Continue?' : 'Remove '.$selected->name.'’s admin access? They lose the director pages and their tablet-setup PIN at once.' }}">
+                                <option value="">Not set</option>
+                                @foreach(\App\Models\User::JOB_ROLES as $option)
+                                    @php($adminRole = in_array($option, ['Director', 'Administrator'], true))
+                                    <option value="{{ $option }}" @selected(old('job_role', $selected->jobRoleOrLegacy()) === $option) @disabled($adminRole && ! $canGrantDirector && ! $wasAdmin)>{{ $option }}{{ $adminRole && ! $canGrantDirector && ! $wasAdmin ? ' (director only)' : '' }}</option>
                                 @endforeach
-                                @if($canGrantDirector)
-                                    <input type="hidden" name="director_shown" value="1">
-                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" name="allowed_roles[]" value="director" data-director-box data-was="{{ $selected->isAdmin() ? '1' : '0' }}"
-                                        data-remove-confirm="{{ $selected->is(auth()->user()) ? 'This removes YOUR OWN admin access: you lose Settings and the director pages as soon as you save. Continue?' : 'Remove '.$selected->name.'’s admin access? They lose the director pages and their tablet-setup PIN at once.' }}"
-                                        @checked(in_array('director', $ticked, true))> Director (admin access)</label>
-                                @elseif($selected->isAdmin())
-                                    <label style="display: inline-flex; gap: 6px; align-items: center; font-size: 14px;"><input type="checkbox" checked disabled> {{ $selected->isOwner() ? 'Director' : 'Admin (office)' }}</label>
-                                @endif
-                            </span>
-                            <input type="hidden" name="confirm_remove_admin" value="0" data-confirm-remove-admin>
-                            <span class="muted" style="font-size: 12.5px;">Classroom teacher: attendance, children and messages for their rooms. With more than one, they choose today's at sign-in and can switch from the top bar.@unless($canGrantDirector) Only the director can give or take away Director.@endunless</span>
-                            @error('allowed_roles')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
-                            @error('allowed_roles.*')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
+                            </select></label>
+                        <input type="hidden" name="access_from_role" value="1">
+                        <input type="hidden" name="confirm_remove_admin" value="0" data-confirm-remove-admin>
+                        <div class="fld" style="grid-column: 1 / -1;" data-role-help>
+                            <span class="muted" style="font-size: 12.5px;"><b>Lead Teacher, Assistant, Floater, Substitute</b>: classroom teacher — on the schedule and in the ratios; chores are picked on the room tablet. <b>Kitchen</b>: kitchen pages only, clocked in at the door with no room. <b>Director / Administrator</b>: admin access, clocked in at the door with no room.@unless($canGrantDirector) Only the director can give or take away Director and Administrator.@endunless</span>
+                            @error('job_role')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
                             @error('login_type')<span class="err" style="color: #be123c; font-size: 12.5px;" role="alert">{{ $message }}</span>@enderror
                         </div>
                         <label class="fld"><span class="lbl">Home room</span>

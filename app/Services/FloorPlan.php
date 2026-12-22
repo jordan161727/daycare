@@ -301,13 +301,27 @@ class FloorPlan
     {
         $minute = $at->copy()->timezone($timezone)->hour * 60 + $at->copy()->timezone($timezone)->minute;
         $shifts = StaffShift::live()->whereDate('shift_date', $today)->get()->groupBy('user_id');
+        // Where each person last checked in on a tablet today (Jordan, 23 Dec
+        // 2026): Zameera picked PreK on the room tablet and the plan still had
+        // her in Transition, her home room. The latest open check-in wins.
+        $checkins = \App\Models\StaffRoomCheckin::open()->where('started_at', '>=', today())
+            ->orderBy('started_at')->orderBy('id')->get()->keyBy('user_id');
 
-        return User::teachers()->get()->map(function (User $user) use ($shifts, $minute, $today, $timezone, $projected) {
+        return User::teachers()->get()->map(function (User $user) use ($shifts, $checkins, $minute, $today, $timezone, $projected) {
             $own = $shifts[$user->id] ?? collect();
             $shift = $own->first(fn (StaffShift $s) => $s->covers($minute)) ?? $own->sortBy('starts_at')->first();
             $room = $shift?->classroom ?: $user->classroom;
             $punches = $this->clock->day($user->id, $today);
             $working = $punches['state'] === TimeClock::WORKING;
+            // On the clock and checked in on a tablet: the room they chose, not
+            // the roster's. Kitchen, Chores, Admin or the office take them out
+            // of the rooms (and the ratios). The afternoon view is the roster's
+            // forecast, so it keeps the roster.
+            $checkin = $checkins[$user->id] ?? null;
+            $placed = ! $projected && $working && $checkin !== null;
+            if ($placed) {
+                $room = $checkin->classroom;
+            }
             $firstIn = $this->clock->punches($user->id, $today)->firstWhere('type', \App\Models\TimePunch::IN)?->punched_at;
 
             $status = match (true) {
@@ -328,7 +342,8 @@ class FloorPlan
                 'first' => explode(' ', trim($user->name))[0],
                 'room' => $room,
                 'home' => $user->classroom,
-                'moved' => $shift !== null && $shift->classroom && $user->classroom && $shift->classroom !== $user->classroom,
+                'moved' => $room !== null && $user->classroom && $room !== $user->classroom
+                    && ($placed || ($shift !== null && $shift->classroom)),
                 'status' => $status,
                 'due' => $shift ? Carbon::parse($today, $timezone)->setTime(intdiv($shift->starts_at, 60), $shift->starts_at % 60)->format('g:i') : null,
                 'dueFull' => $shift ? Carbon::parse($today, $timezone)->setTime(intdiv($shift->starts_at, 60), $shift->starts_at % 60)->format('g:i A') : null,

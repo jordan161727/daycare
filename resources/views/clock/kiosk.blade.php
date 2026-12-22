@@ -189,7 +189,7 @@
 
                             <div class="mt-5 space-y-2.5">
                                 <template x-for="action in staff.actions" :key="action.action">
-                                    <button type="button" @click="action.picks_room ? pickRoom('in') : punch(action.action)" :disabled="sending"
+                                    <button type="button" @click="action.picks_room ? pickRoom('in') : punch(action.action, null, null, action.place || null)" :disabled="sending"
                                             class="flex min-h-[4.5rem] w-full flex-col items-start justify-center rounded-xl px-5 text-left text-white transition active:scale-[0.98] disabled:opacity-40"
                                             :class="{
                                                 go: 'bg-emerald-700 active:bg-emerald-800',
@@ -485,6 +485,13 @@ function staffClock() { return {
                 // Walked away without pressing: the screen belongs to the next
                 // person in the queue, not to whoever scanned and left.
                 this.hold({{ \App\Http\Controllers\StaffClockController::TICKET_SECONDS }} * 1000);
+                // Kitchen staff and administrators (23 Dec 2026): no room to
+                // pick, so the PIN clocks them in, to the Kitchen or Admin.
+                const auto = (data.staff.actions || []).find(a => a.auto);
+                if (auto) {
+                    this.sending = false;
+                    await this.punch(auto.action, null, null, auto.place || null);
+                }
             }
         } catch {
             this.problem = this.describe('error');

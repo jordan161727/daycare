@@ -162,7 +162,8 @@ class ChildRecordSectionsTest extends TestCase
         $this->actingAs($this->admin)->get(route('children.show', $child))->assertOk()
             ->assertSeeInOrder(['Mom asked us to watch for a rash.', 'Bit of a runny nose after lunch.'])
             // Who wrote it, in which role, and when — as the profile draft has it.
-            ->assertSee($teacher->name.' · Teacher · Health · Oct 20,', false)
+            // Escaped as the page writes it: a name such as O'Keefe arrives as O&#039;Keefe.
+            ->assertSee($teacher->name.' · Teacher · Health · Oct 20,')
             ->assertSee('data-note-filter="Health">Health 1</button>', false);
     }
 

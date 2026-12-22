@@ -57,12 +57,13 @@ class LoginTypesTest extends TestCase
     {
         $this->actingAs($this->owner)->get(route('teachers.create'))
             ->assertOk()
-            // One box per workspace since 17 Dec 2026 (StaffRoles), not one select.
-            ->assertSee('Works as')
-            ->assertSee('name="classroom_teacher"', false)
-            ->assertSee('name="allowed_roles[]" value="kitchen"', false)
-            ->assertSee('name="allowed_roles[]" value="chores"', false)
-            ->assertSee('name="allowed_roles[]" value="director"', false);
+            // The Role decides access since 23 Dec 2026; the boxes are gone.
+            ->assertDontSee('Works as')
+            ->assertSee('name="access_from_role" value="1"', false)
+            ->assertSee('<option value="Kitchen"', false)
+            ->assertSee('>Director</option>', false)
+            ->assertSee('>Administrator</option>', false)
+            ->assertDontSee('(director only)');
     }
 
     public function test_a_new_account_can_be_made_a_kitchen_login(): void
@@ -320,7 +321,8 @@ class LoginTypesTest extends TestCase
         $teacher = $this->staff(null, ['job_role' => null]);
 
         $this->assertSame('Chores', $helper->jobRole());
-        $this->assertSame('Cook', $cook->jobRole(), 'a job title, where there is one, still wins');
+        // A stored Cook reads as Kitchen since 23 Dec 2026.
+        $this->assertSame('Kitchen', $cook->jobRole(), 'a job title, where there is one, still wins');
 
         // The filter the staff screens offer matches what they read as.
         $this->assertTrue(User::jobRoleIs('Chores')->whereKey($helper->id)->exists());

@@ -240,7 +240,8 @@ class BillingLedgerTest extends TestCase
             ->assertSee('Subsidy authorization ends Mar 31, 2027.')
             ->assertSee('Photo consent signed (amendment)')
             ->assertSee('Great day. Shared his cards at circle time.')
-            ->assertSee($teacher->name.' · Teacher · Nov 17,', false)
+            // Escaped as the page writes it: a name such as O'Keefe arrives as O&#039;Keefe.
+            ->assertSee($teacher->name.' · Teacher · Nov 17,')
             ->assertSee('data-note-filter="Health">Health 1</button>', false)
             ->assertSee('data-note-filter="Office">Office 1</button>', false)
             ->getContent();

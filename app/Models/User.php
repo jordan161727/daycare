@@ -233,7 +233,7 @@ class User extends Authenticatable
         return $this->employment === 'INACTIVE'
             || $this->role !== 'teacher'
             || $this->isLimitedLogin()
-            || in_array($this->jobRole(), ['Director', 'Cook', 'Administrator'], true);
+            || in_array($this->jobRole(), ['Director', 'Cook', 'Kitchen', 'Administrator'], true);
     }
 
     /**
@@ -721,7 +721,9 @@ class User extends Authenticatable
         'Assistant',
         'Floater',
         'Substitute',
-        'Cook',
+        // Was "Cook" (Jordan, 23 Dec 2026): the Role now decides access, and
+        // Kitchen is the job. A stored "Cook" reads as Kitchen (jobRoleOrLegacy).
+        'Kitchen',
         'Administrator',
     ];
 
@@ -750,7 +752,7 @@ class User extends Authenticatable
     public function jobRoleOrLegacy(): ?string
     {
         if (filled($this->job_role)) {
-            return $this->job_role;
+            return $this->job_role === 'Cook' ? 'Kitchen' : $this->job_role;
         }
 
         return $this->employment === 'LEAD' && $this->role === 'teacher' ? 'Lead Teacher' : null;
@@ -786,8 +788,11 @@ class User extends Authenticatable
         $ordinary = fn ($q) => $q->whereNull('login_type')->orWhereNotIn('login_type', self::LIMITED_LOGIN_TYPES);
         $loginType = strtolower($role);
 
+        // A stored "Cook" is Kitchen now (JOB_ROLES, 23 Dec 2026).
+        $stored = $role === 'Kitchen' ? ['Kitchen', 'Cook'] : [$role];
+
         return $query->where(fn ($outer) => $outer
-            ->where('job_role', $role)
+            ->whereIn('job_role', $stored)
             ->orWhere(fn ($fallback) => $fallback
                 ->where($unset)
                 ->where('role', strtolower($role))

@@ -70,12 +70,12 @@ class StaffPageTest extends TestCase
 
         $html = $this->actingAs($this->admin)->get(route('staff.index'))->assertOk()->getContent();
 
-        // Both teachers on the list, the cook under "Not on the schedule".
+        // Both teachers on the list; the cook under Kitchen (23 Dec 2026),
+        // no longer in the grey "Not on the schedule" list.
         $this->assertStringContainsString('data-staff-row="'.$lana->id.'"', $html);
         $this->assertStringContainsString('data-staff-row="'.$this->zameera->id.'"', $html);
-        $this->assertStringNotContainsString('data-staff-row="'.$cook->id.'"', $html);
-        $this->assertStringContainsString('Not on the schedule', $html);
-        $this->assertStringContainsString('Sinyoung Lee · Cook', $html);
+        $this->assertMatchesRegularExpression('/data-kitchen-list>.*data-staff-row="'.$cook->id.'" data-kitchen-row>.*Sinyoung Lee/s', $html);
+        $this->assertStringNotContainsString('Sinyoung Lee · Cook', $html);
         // The administrator has a section of their own since 22 Dec 2026.
         $this->assertStringNotContainsString('Administrator · Admin', $html);
         $this->assertStringContainsString('data-staff-row="'.$this->admin->id.'" data-admin-row', $html);

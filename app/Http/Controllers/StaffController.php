@@ -151,7 +151,13 @@ class StaffController extends Controller
         // login change undoes the whole save, so nothing is half-written.
         \Illuminate\Support\Facades\DB::transaction(function () use ($staff, $loginType, $request) {
             $staff->save();
-            \App\Services\StaffRoles::applyForm($staff, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+            // The Role decides access now (Jordan, 23 Dec 2026); a form
+            // without the flag (older ones, the tests' own) still sends boxes.
+            if ($request->boolean('access_from_role')) {
+                \App\Services\StaffRoles::applyJobRole($staff, $staff->job_role, $request->user(), $request->boolean('confirm_remove_admin'));
+            } else {
+                \App\Services\StaffRoles::applyForm($staff, $request, $loginType, $request->user(), $request->boolean('confirm_remove_admin'));
+            }
         });
 
         // Made Inactive (QA, 22 Dec 2026): every open session ends now, and a
@@ -269,7 +275,10 @@ class StaffController extends Controller
             // 2026), so the office can find them to set their kiosk PIN; they
             // used to sit in the small grey list below.
             'admins' => $people->filter(fn (User $u) => $u->isAdminAccount() && $u->employment !== 'INACTIVE')->values(),
-            'offSchedule' => $people->filter(fn (User $u) => $u->isOffSchedule() && ! ($u->isAdminAccount() && $u->employment !== 'INACTIVE'))->values(),
+            // Kitchen staff in a section of their own (Jordan, 23 Dec 2026):
+            // on the team, off the schedule and the ratios.
+            'kitchen' => $people->filter(fn (User $u) => $this->isKitchenStaff($u))->values(),
+            'offSchedule' => $people->filter(fn (User $u) => $u->isOffSchedule() && ! ($u->isAdminAccount() && $u->employment !== 'INACTIVE') && ! $this->isKitchenStaff($u))->values(),
             'statuses' => $statuses,
             'selected' => $selected,
             'tab' => $tab,
@@ -311,6 +320,13 @@ class StaffController extends Controller
     }
 
     /** Everybody on the team, the teachers first and the office after. */
+    /** Active Kitchen staff: a Kitchen login, or a non-admin whose Role is Kitchen. */
+    private function isKitchenStaff(User $u): bool
+    {
+        return $u->employment !== 'INACTIVE' && ! $u->isAdminAccount()
+            && ($u->baseRole() === 'kitchen' || $u->jobRoleOrLegacy() === 'Kitchen');
+    }
+
     private function people(): Collection
     {
         return User::whereIn('role', ['teacher', 'admin'])

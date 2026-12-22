@@ -289,9 +289,10 @@ class RoleSelectionTest extends TestCase
         $put = fn (User $by, User $who, array $fields) => $this->actingAs($by)->put(route('staff.update', $who), ['name' => $who->name, 'email' => $who->email, 'allowed_roles_sent' => 1] + $fields);
 
         $page = $this->actingAs($owner)->get(route('staff.show', [$teacher, 'tab' => 'details']))->assertOk()->getContent();
-        $this->assertStringContainsString('data-allowed-roles', $page);
-        $this->assertStringContainsString('data-classroom-box', $page);
-        $this->assertStringContainsString('value="director" data-director-box', $page);
+        // The boxes left the form on 23 Dec 2026 (the Role decides); the
+        // save below still takes them from an older form.
+        $this->assertStringNotContainsString('data-allowed-roles', $page);
+        $this->assertStringContainsString('data-job-role', $page);
         $this->assertStringNotContainsString('data-login-type-select', $page, 'the old single Login type is gone');
         $this->assertStringNotContainsString('name="allowed_roles[]" value="teacher"', $page);
 

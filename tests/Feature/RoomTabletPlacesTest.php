@@ -132,6 +132,48 @@ class RoomTabletPlacesTest extends TestCase
         $this->assertStringContainsString('data-area="admin" data-area-count="0"', $html);
     }
 
+    /**
+     * Jordan, 23 Dec 2026: Zameera (home room Transition) checked into PreK on
+     * the PreK tablet, and the floor plan still drew her in Transition. The
+     * plan follows the tablet; the afternoon forecast keeps the roster.
+     */
+    public function test_the_floor_plan_puts_a_teacher_in_the_room_picked_on_the_tablet(): void
+    {
+        $zameera = User::factory()->create(['role' => 'teacher', 'name' => 'Zameera Test', 'classroom' => 'Transition']);
+        $zameera->setKioskPin('555555');
+        $lana = $this->teacher('Lana Ortiz', '333333');
+        $this->clockInAtDoor('555555', 'Transition');
+        $this->clockInAtDoor('333333', 'PreK');
+        $director = User::factory()->create(['role' => 'admin', 'name' => 'Office Director']);
+        $staffIn = fn (string $room) => collect(collect(app(\App\Services\FloorPlan::class)->for($director)['rooms'])->firstWhere('room', $room)['staff'])->pluck('name', 'id');
+
+        // Before the tablet: the home room.
+        $this->assertTrue($staffIn('Transition')->has($zameera->id));
+
+        // Zameera picks PreK on the PreK tablet; Lana goes to the Kitchen.
+        $this->pair($this->tablet);
+        $ticket = $this->postJson(route('room.kiosk.identify'), ['pin' => '555555'])->json('ticket');
+        $this->postJson(route('room.kiosk.punch'), ['ticket' => $ticket, 'action' => 'check_in', 'room' => 'PreK'])->assertJson(['status' => 'ok']);
+        $ticket = $this->postJson(route('room.kiosk.identify'), ['pin' => '333333'])->json('ticket');
+        $this->postJson(route('room.kiosk.punch'), ['ticket' => $ticket, 'action' => 'check_in', 'place' => 'kitchen'])->assertJson(['status' => 'ok']);
+
+        $plan = app(\App\Services\FloorPlan::class)->for($director);
+        $rooms = collect($plan['rooms'])->keyBy('room');
+        $this->assertFalse($staffIn('Transition')->has($zameera->id));
+        $this->assertTrue($staffIn('PreK')->has($zameera->id));
+        $here = collect($rooms['PreK']['staff'])->firstWhere('id', $zameera->id);
+        $this->assertTrue($here['moved']);
+        $this->assertSame('Transition', $here['home']);
+        // Kitchen is out of the rooms: Lana is in no room, and PreK counts Zameera alone.
+        $this->assertFalse(collect($plan['rooms'])->contains(fn ($r) => collect($r['staff'])->contains('id', $lana->id)));
+        $this->assertSame(1, $rooms['PreK']['staffIn']);
+        $this->assertSame(0, $rooms['Transition']['staffIn']);
+
+        // The afternoon view is the roster's forecast, not where people stand now.
+        $afternoon = collect(app(\App\Services\FloorPlan::class)->for($director, 'afternoon')['rooms'])->keyBy('room');
+        $this->assertFalse(collect($afternoon['PreK']['staff'])->contains('id', $zameera->id));
+    }
+
     public function test_a_break_from_chores_comes_back_to_chores_and_a_tap_ends_a_break(): void
     {
         $mia = $this->teacher('Mia Stone', '444444');
