@@ -91,8 +91,8 @@
                     <div class="see" :class="current.kind"><span aria-hidden="true">👁</span><span x-text="current.see"></span></div>
                     <div class="feed" x-ref="feed">
                         <template x-for="m in current.msgs" :key="m.id">
-                            <div style="display: flex; flex-direction: column; gap: 4px;" :style="'align-items:' + (m.out ? 'flex-end' : 'flex-start')">
-                                <div x-show="m.media.length" style="display: flex; gap: 6px; flex-wrap: wrap; max-width: 78%;" :style="'justify-content:' + (m.out ? 'flex-end' : 'flex-start')">
+                            <div class="msg-line-row" :class="m.out ? 'out' : 'in'">
+                                <div x-show="m.media.length" class="msg-line-media">
                                     <template x-for="(x, i) in m.media" :key="i">
                                         <a :href="x.url" target="_blank" rel="noopener" class="thumb" :class="x.kind" :style="x.kind === 'video' ? 'width:240px;height:136px' : 'width:170px;height:128px'">
                                             <img x-show="x.kind === 'photo' && x.url" :src="x.url" alt="">

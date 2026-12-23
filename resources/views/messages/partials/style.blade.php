@@ -75,4 +75,10 @@
     .ch .pick { font: inherit; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; color: #1c2130; display: flex; flex-direction: column; gap: 2px; }
     .ch .pick:hover { background: #f2f4f9; }
     .ch .linkish { font: inherit; font-size: 12.5px; font-weight: 600; border: 0; background: none; padding: 0 0 0 6px; color: #1b5e91; cursor: pointer; text-decoration: underline; }
+    /* A message row: staff on the right, the parent on the left. Classes, not a
+       :style binding, which would replace the layout above it (24 Dec 2026). */
+    .msg-line-row { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+    .msg-line-row.out { align-items: flex-end; }
+    .msg-line-media { display: flex; gap: 6px; flex-wrap: wrap; max-width: 78%; justify-content: flex-start; }
+    .msg-line-row.out .msg-line-media { justify-content: flex-end; }
 </style>
